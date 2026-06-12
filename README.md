@@ -65,10 +65,20 @@ python systeminfo.py --scan-ports 192.168.1.1 --ports 22,80,443,8000-8100
 | `report.py`      | Ausgabe-Layer: rendert die Daten-Dicts menschenlesbar      |
 | `diff.py`        | Vergleicht zwei Snapshots (Baseline vs. aktuell) und meldet neue/verschwundene Einträge je IR-Kategorie |
 | `port_scan.py`   | Aktiver TCP-Portscanner (ThreadPool, strukturierte Ergebnisse) |
+| `tests/`         | Unit-Tests (stdlib `unittest`)                             |
 
 Erweiterung um neue Datenquellen: ein Modul in `collectors/` anlegen, die
 Funktion in `collect_system_info()` (`collectors/__init__.py`) eintragen und
 die Ausgabe in `report.py` ergänzen.
+
+## Tests
+
+```
+python -m unittest discover -s tests -t .
+```
+
+Reine stdlib, keine Zusatzpakete nötig (läuft auch unter pytest, falls
+installiert).
 
 ## Hinweis
 
