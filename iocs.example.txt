@@ -1,0 +1,15 @@
+# Beispiel-IOC-Liste fuer:  python systeminfo.py --ioc iocs.example.txt
+#
+# Eine Zeile pro Indikator. '#' leitet einen Kommentar ein (auch am Zeilenende).
+# Auto-Klassifizierung:
+#   64 Hex-Zeichen -> SHA256 (Datei-Hash)
+#   32 Hex-Zeichen -> MD5    (Datei-Hash)
+#   IPv4/IPv6      -> IP      (C2-Adresse, gegen Remote-IPs der Verbindungen)
+#   sonst          -> Dateiname (Basename, case-insensitiv)
+#
+# Die folgenden Beispiele sind absichtlich auskommentiert und treffen nichts:
+#
+# deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef   # SHA256
+# deadbeefdeadbeefdeadbeefdeadbeef                                   # MD5
+# 185.220.101.1                                                      # C2-IP
+# mimikatz.exe                                                       # Tool-Name

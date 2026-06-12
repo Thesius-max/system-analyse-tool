@@ -296,6 +296,41 @@ def print_diff(result: Dict[str, Any]) -> None:
         print("Keine Veränderungen gegenüber der Baseline.")
 
 
+def _fmt_ioc_match(m: Dict[str, Any]) -> str:
+    d = m["detail"]
+    if m["type"] == "ip":
+        return (
+            f"[ip] {m['ioc']}  Verbindung: {d.get('process') or '?'} "
+            f"PID {d.get('pid')} -> {d.get('remote')} ({d.get('proto')})"
+        )
+    target = d.get("exe") or d.get("execute")
+    return f"[{m['type']}] {m['ioc']}  {m['where']}: {d.get('name')} ({target})"
+
+
+def print_ioc_matches(result: Dict[str, Any]) -> None:
+    """Gibt das Ergebnis-Dict von match_iocs() formatiert aus."""
+    counts = result["ioc_counts"]
+    summary = result["summary"]
+
+    print("\n[IOC-Abgleich]")
+    print(
+        f"  IOCs geladen   : sha256={counts['sha256']} md5={counts['md5']} "
+        f"ip={counts['ip']} filename={counts['filename']}"
+    )
+    print(f"  Dateien gehasht: {summary['files_hashed']}   Hash-Fehler: {summary['hash_errors']}")
+    print(f"  Treffer        : {summary['total_matches']}")
+
+    if result["matches"]:
+        print()
+        for m in result["matches"]:
+            print(f"  [!] {_fmt_ioc_match(m)}")
+    else:
+        print("  Keine IOC-Treffer.")
+
+    for e in result["errors"][:10]:
+        print(f"  ! {e.get('path')}: {e.get('error')}")
+
+
 def print_port_scan(scan_result: Dict[str, Any]) -> None:
     """Gibt das Ergebnis-Dict von scan_ports() formatiert aus."""
     print("=" * 60)

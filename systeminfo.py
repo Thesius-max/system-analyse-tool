@@ -14,6 +14,7 @@
 # python systeminfo.py / Nur Systemanalyse
 # python systeminfo.py --json baseline.json / Analyse + Snapshot speichern
 # python systeminfo.py --diff baseline.json / Aktuellen Zustand gegen Snapshot vergleichen
+# python systeminfo.py --ioc iocs.txt / Snapshot gegen IOC-Liste abgleichen
 # python systeminfo.py --scan-ports [IP-Adresse] / Scannt Default-Ports 1-1024
 # python systeminfo.py --scan-ports [IP-Adresse] --ports [Ports eingeben] / Custom-Portliste
 
@@ -23,8 +24,9 @@ from typing import Any
 
 from collectors import collect_system_info
 from diff import compute_diff
+from ioc import load_iocs, match_iocs
 from port_scan import scan_ports
-from report import print_diff, print_human_readable, print_port_scan
+from report import print_diff, print_human_readable, print_ioc_matches, print_port_scan
 
 
 def _write_json(data: Any, path: str) -> None:
@@ -48,6 +50,11 @@ def main() -> None:
         "--diff",
         metavar="BASELINE",
         help="Vergleiche den aktuellen Zustand gegen einen JSON-Snapshot (Baseline).",
+    )
+    parser.add_argument(
+        "--ioc",
+        metavar="DATEI",
+        help="Gleiche den aktuellen Zustand gegen eine IOC-Liste ab (Hash/IP/Dateiname).",
     )
     parser.add_argument(
         "--scan-ports",
@@ -91,6 +98,16 @@ def main() -> None:
     # Standardmodus: vollständige Systemanalyse
     info = collect_system_info()
     print_human_readable(info)
+
+    # optionaler IOC-Abgleich gegen den frisch gesammelten Zustand
+    if args.ioc:
+        try:
+            iocs = load_iocs(args.ioc)
+        except OSError as e:
+            print(f"\n[!] IOC-Datei konnte nicht gelesen werden: {e}")
+        else:
+            print_ioc_matches(match_iocs(info, iocs))
+
     if args.json:
         _write_json(info, args.json)
 
