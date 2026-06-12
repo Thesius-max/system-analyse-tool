@@ -4,3 +4,7 @@ __pycache__/
 venv/
 *.json.bak
 report*.json
+
+# Claude Code (lokal, nicht committen)
+CLAUDE.md
+.claude/

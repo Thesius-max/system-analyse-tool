@@ -7,9 +7,11 @@ defensive Sicherheit / Systemadministration).
 ## Funktionen
 
 - **Systeminfos**: OS, CPU (inkl. Auslastung pro Kern), RAM, Festplatte,
-  Netzwerk-Interfaces (IP/MAC), GPU (Windows via WMI, sonst GPUtil)
+  Netzwerk-Interfaces (IP/MAC), GPU (Windows via WMI, sonst pynvml/NVIDIA)
 - **Prozessanalyse**: listet laufende Prozesse und markiert auffällige
-  (z. B. Programme, die aus `Temp`- oder `Downloads`-Ordnern laufen)
+  (z. B. Programme, die aus `Temp`- oder `Downloads`-Ordnern laufen);
+  Prozesse ohne lesbaren Pfad (AccessDenied) werden separat als "unbekannt"
+  gezählt
 - **TCP-Portscanner**: paralleler Connect-Scan mit flexibler Portangabe
   (`1-1024`, `22,80,443`, Kombinationen)
 - **JSON-Export** aller Ergebnisse für die Weiterverarbeitung
@@ -21,7 +23,8 @@ pip install -r requirements.txt
 ```
 
 Benötigt Python 3.10+ (wegen `X | None`-Typannotationen).
-`GPUtil` ist optional — ohne das Paket werden einfach keine GPU-Daten geliefert.
+`nvidia-ml-py` ist optional — ohne das Paket werden einfach keine GPU-Daten
+über den NVIDIA-Fallback geliefert (unter Windows greift weiterhin WMI).
 
 ## Nutzung
 

@@ -6,7 +6,7 @@
 # - Kann JSON exportieren (für weitere Tools)
 #
 # Benötigte Drittanbieter-Module:
-#   pip install psutil py-cpuinfo GPUtil
+#   pip install psutil py-cpuinfo nvidia-ml-py
 #
 # Nutzung im Terminal:
 # python systeminfo.py / Nur Systemanalyse
@@ -25,11 +25,12 @@ from cpuinfo import get_cpu_info  # Detaillierte CPU-Infos
 from process_analysis import analyze_processes
 from port_scan import scan_ports # Überprüft TCP-Ports
 
-# GPU ist optional – wenn GPUtil nicht installiert ist, werden einfach keine GPU-Daten geliefert
+# GPU ist optional – wenn pynvml (Paket: nvidia-ml-py) nicht installiert ist,
+# werden einfach keine GPU-Daten geliefert
 try:
-    import GPUtil
+    import pynvml
 except ImportError:
-    GPUtil = None
+    pynvml = None
 
 
 def get_os_info() -> Dict[str, Any]:
@@ -201,13 +202,78 @@ def _get_gpu_info_windows_via_wmi() -> list[dict[str, Any]]:
 
     return result
 
+def _get_gpu_info_via_nvml() -> list[dict[str, Any]]:
+    """Liest NVIDIA-GPUs über pynvml aus (liefert auch Load/Temperatur)."""
+    if pynvml is None:
+        return []
+
+    try:
+        pynvml.nvmlInit()
+    except Exception:
+        # Kein NVIDIA-Treiber installiert o.ä.
+        return []
+
+    gpus: list[dict[str, Any]] = []
+    try:
+        try:
+            driver = pynvml.nvmlSystemGetDriverVersion()
+            if isinstance(driver, bytes):
+                driver = driver.decode()
+        except pynvml.NVMLError:
+            driver = None
+
+        for idx in range(pynvml.nvmlDeviceGetCount()):
+            handle = pynvml.nvmlDeviceGetHandleByIndex(idx)
+
+            name = pynvml.nvmlDeviceGetName(handle)
+            if isinstance(name, bytes):
+                name = name.decode()
+
+            mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+
+            try:
+                load = pynvml.nvmlDeviceGetUtilizationRates(handle).gpu
+            except pynvml.NVMLError:
+                load = None
+
+            try:
+                temp = pynvml.nvmlDeviceGetTemperature(
+                    handle, pynvml.NVML_TEMPERATURE_GPU
+                )
+            except pynvml.NVMLError:
+                temp = None
+
+            gpus.append(
+                {
+                    "id": idx,
+                    "name": name,
+                    "vendor": "NVIDIA",
+                    "memory_total_mb": round(mem.total / (1024 ** 2)),
+                    "memory_used_mb": round(mem.used / (1024 ** 2)),
+                    "load_percent": load,
+                    "temperature_c": temp,
+                    "driver_version": driver,
+                }
+            )
+    except Exception:
+        pass
+    finally:
+        try:
+            pynvml.nvmlShutdown()
+        except Exception:
+            pass
+
+    return gpus
+
 def get_gpu_info() -> list[dict[str, Any]]:
     """
     Liefert GPU-Informationen:
 
     1. Unter Windows zuerst über WMI (Win32_VideoController)
        -> funktioniert für AMD, NVIDIA, Intel.
-    2. Fallback: GPUtil (typisch NVIDIA, liefert auch Load/Temperatur).
+       Achtung: AdapterRAM ist ein 32-Bit-Wert, bei GPUs mit >4 GB VRAM
+       ist die Angabe daher falsch (bekannte WMI-Limitierung).
+    2. Fallback: pynvml (nur NVIDIA, liefert auch Load/Temperatur).
     """
     # 1) Windows-Weg: WMI/CIM
     if platform.system() == "Windows":
@@ -215,30 +281,8 @@ def get_gpu_info() -> list[dict[str, Any]]:
         if gpus:
             return gpus
 
-    # 2) Fallback: GPUtil (z.B. auf Linux/NVIDIA, oder wenn WMI nichts liefert)
-    if GPUtil is not None:
-        try:
-            gpus_raw = GPUtil.getGPUs()
-        except Exception:
-            return []
-
-        gpus: list[dict[str, Any]] = []
-        for gpu in gpus_raw:
-            gpus.append(
-                {
-                    "id": gpu.id,
-                    "name": gpu.name,
-                    "vendor": "NVIDIA",
-                    "memory_total_mb": gpu.memoryTotal,
-                    "memory_used_mb": gpu.memoryUsed,
-                    "load_percent": gpu.load * 100,
-                    "temperature_c": gpu.temperature,
-                    "driver_version": None,
-                }
-            )
-        return gpus
-
-    return []
+    # 2) Fallback: pynvml (z.B. auf Linux/NVIDIA, oder wenn WMI nichts liefert)
+    return _get_gpu_info_via_nvml()
 
 def bytes_to_gb(value: int) -> float:
     """Hilfsfunktion: Bytes -> Gigabytes (2 Nachkommastellen)."""
@@ -275,10 +319,11 @@ def print_human_readable(info: Dict[str, Any]) -> None:
         f"{cpu['logical_cores']} logisch"
     )
     if cpu["current_freq_mhz"] is not None:
-        print(
-            f"  Takt          : {cpu['current_freq_mhz']:.0f} MHz "
-            f"(max {cpu['max_freq_mhz']:.0f} MHz)"
-        )
+        takt = f"  Takt          : {cpu['current_freq_mhz']:.0f} MHz"
+        # max_freq kann je nach System None oder 0 sein -> nur ausgeben, wenn brauchbar
+        if cpu["max_freq_mhz"]:
+            takt += f" (max {cpu['max_freq_mhz']:.0f} MHz)"
+        print(takt)
     print("  Auslastung je logischem Kern (%):")
     for idx, usage in enumerate(cpu["per_cpu_usage_percent"]):
         print(f"    Core {idx:02d}: {usage:5.1f}%")
@@ -346,6 +391,7 @@ def print_human_readable(info: Dict[str, Any]) -> None:
     print("\n[Prozesse]")
     print(f"  Gesamtanzahl  : {summary['total_processes']}")
     print(f"  Verdächtig    : {summary['suspicious_count']}")
+    print(f"  Unbekannt     : {summary['unknown_count']} (Pfad nicht lesbar, z.B. AccessDenied)")
     print(f"  Fehler beim Auslesen: {summary['errors']}")
 
     if summary["suspicious_count"] > 0:

@@ -7,40 +7,24 @@ from typing import Any, Dict, List
 import psutil
 
 
-def _is_path_suspicious(exe: str | None) -> bool:
-
-    if not exe:
-
-        return True
-
-    exe_path = Path(exe)
-
-    exe_str = exe_path.as_posix().lower()
+def _is_path_suspicious(exe: str) -> bool:
+    """Prüft, ob der Pfad aus einem typischen Malware-Ablageort stammt."""
+    exe_str = Path(exe).as_posix().lower()
 
     suspicious_keywords = [
         "/temp/",
-        "\\temp\\",
         "/tmp/",
-        "\\tmp\\",
         "/downloads/",
-        "\\downloads\\",
     ]
 
     return any(kw in exe_str for kw in suspicious_keywords)
-
-
-def _is_name_suspicious(name: str | None) -> bool:
-
-    if not name:
-        return True
-    
-    return False
 
 
 def analyze_processes() -> Dict[str, Any]:
 
     processes: List[Dict[str, Any]] = []
     suspicious: List[Dict[str, Any]] = []
+    unknown: List[Dict[str, Any]] = []
     errors: List[Dict[str, Any]] = []
 
     is_windows = platform.system() == "Windows"
@@ -62,9 +46,11 @@ def analyze_processes() -> Dict[str, Any]:
             is_core_system = is_windows and entry["pid"] in (0, 4)
 
             if not is_core_system:
-                if _is_path_suspicious(entry["exe"]) or _is_name_suspicious(
-                    entry["name"]
-            ):
+                # Kein Pfad lesbar (typisch: AccessDenied bei System-Prozessen)
+                # -> "unbekannt", nicht "verdächtig", sonst viele False Positives
+                if entry["exe"] is None:
+                    unknown.append(entry)
+                elif _is_path_suspicious(entry["exe"]):
                     suspicious.append(entry)
 
         except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
@@ -79,9 +65,11 @@ def analyze_processes() -> Dict[str, Any]:
     return {
         "all": processes,
         "suspicious": suspicious,
+        "unknown": unknown,
         "summary": {
             "total_processes": len(processes),
             "suspicious_count": len(suspicious),
+            "unknown_count": len(unknown),
             "errors": len(errors),
         },
         "errors": errors,
