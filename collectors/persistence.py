@@ -31,7 +31,14 @@ except ImportError:  # Nicht-Windows
 
 
 # Ablageorte, aus denen Autostart-Einträge typischerweise nicht stammen sollten.
-_SUSPICIOUS_KEYWORDS = ("\\temp\\", "/temp/", "\\tmp\\", "/tmp/", "\\downloads\\", "/downloads/")
+# %temp%/%tmp% erfassen den häufigen Fall, dass die Umgebungsvariable selbst der
+# Temp-Ordner ist (z. B. "%TEMP%\\x.exe" in einem Run-Key) – dort fehlt der Slash
+# um "temp", den die \temp\-/temp/-Marker bräuchten.
+_SUSPICIOUS_KEYWORDS = (
+    "\\temp\\", "/temp/", "%temp%",
+    "\\tmp\\", "/tmp/", "%tmp%",
+    "\\downloads\\", "/downloads/",
+)
 
 
 def _looks_suspicious(text: str | None) -> bool:
