@@ -44,11 +44,16 @@ python systeminfo.py --scan-ports 192.168.1.1 --ports 22,80,443,8000-8100
 
 ## Aufbau
 
-| Datei                 | Inhalt                                          |
-| --------------------- | ----------------------------------------------- |
-| `systeminfo.py`       | CLI-Einstiegspunkt, sammelt alle Infos          |
-| `process_analysis.py` | Prozessliste + Heuristik für auffällige Prozesse |
-| `port_scan.py`        | TCP-Portscanner (ThreadPool, strukturierte Ergebnisse) |
+| Datei / Paket    | Inhalt                                                     |
+| ---------------- | ---------------------------------------------------------- |
+| `systeminfo.py`  | Schlanker CLI-Einstiegspunkt (Argumente, Orchestrierung)   |
+| `collectors/`    | Passive Host-Datensammler, je Quelle ein Modul (os, cpu, memory, disk, network, gpu, processes); jede Funktion liefert ein JSON-fähiges Dict, `collect_system_info()` führt sie zusammen |
+| `report.py`      | Ausgabe-Layer: rendert die Daten-Dicts menschenlesbar      |
+| `port_scan.py`   | Aktiver TCP-Portscanner (ThreadPool, strukturierte Ergebnisse) |
+
+Erweiterung um neue Datenquellen: ein Modul in `collectors/` anlegen, die
+Funktion in `collect_system_info()` (`collectors/__init__.py`) eintragen und
+die Ausgabe in `report.py` ergänzen.
 
 ## Hinweis
 

@@ -1,4 +1,13 @@
-# process_analysis.py
+"""
+Prozess-Triage.
+
+Listet laufende Prozesse und kategorisiert sie:
+- `suspicious`: exe-Pfad liegt in temp/tmp/downloads
+- `unknown`:    exe-Pfad nicht lesbar (typisch AccessDenied bei System-Prozessen)
+
+Wichtig: `exe is None` darf NICHT als verdächtig gelten – sonst landen unter
+Windows Dutzende normale System-Prozesse in der Verdachtsliste (False Positives).
+"""
 
 import platform
 from pathlib import Path
@@ -21,7 +30,6 @@ def _is_path_suspicious(exe: str) -> bool:
 
 
 def analyze_processes() -> Dict[str, Any]:
-
     processes: List[Dict[str, Any]] = []
     suspicious: List[Dict[str, Any]] = []
     unknown: List[Dict[str, Any]] = []
