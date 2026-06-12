@@ -16,6 +16,9 @@ defensive Sicherheit / Systemadministration).
   PID/dem Prozess; hebt lauschende Sockets (mögliche Backdoors) und aktive
   Verbindungen (mögliche C2-Beacons) hervor. Vollständige Prozesszuordnung
   fremder Verbindungen kann erhöhte Rechte erfordern.
+- **Persistenz-Enumeration** (nur Windows): Registry-Run-Keys, Autostart-Ordner,
+  geplante Aufgaben und Auto-Start-Dienste; Einträge mit Pfad in
+  `temp`/`tmp`/`downloads` werden als verdächtig markiert.
 - **TCP-Portscanner**: paralleler Connect-Scan mit flexibler Portangabe
   (`1-1024`, `22,80,443`, Kombinationen)
 - **JSON-Export** aller Ergebnisse für die Weiterverarbeitung
@@ -51,7 +54,7 @@ python systeminfo.py --scan-ports 192.168.1.1 --ports 22,80,443,8000-8100
 | Datei / Paket    | Inhalt                                                     |
 | ---------------- | ---------------------------------------------------------- |
 | `systeminfo.py`  | Schlanker CLI-Einstiegspunkt (Argumente, Orchestrierung)   |
-| `collectors/`    | Passive Host-Datensammler, je Quelle ein Modul (os, cpu, memory, disk, network, network_connections, gpu, processes); jede Funktion liefert ein JSON-fähiges Dict, `collect_system_info()` führt sie zusammen |
+| `collectors/`    | Passive Host-Datensammler, je Quelle ein Modul (os, cpu, memory, disk, network, network_connections, persistence, gpu, processes); jede Funktion liefert ein JSON-fähiges Dict, `collect_system_info()` führt sie zusammen |
 | `report.py`      | Ausgabe-Layer: rendert die Daten-Dicts menschenlesbar      |
 | `port_scan.py`   | Aktiver TCP-Portscanner (ThreadPool, strukturierte Ergebnisse) |
 

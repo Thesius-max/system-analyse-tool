@@ -113,6 +113,9 @@ def print_human_readable(info: Dict[str, Any]) -> None:
     # Netzwerkverbindungen (mit Prozess)
     _print_network_connections(info["network_connections"])
 
+    # Persistenz (Autostart)
+    _print_persistence(info["persistence"])
+
     # Prozesse
     proc_info = info["processes"]
     summary = proc_info["summary"]
@@ -162,6 +165,55 @@ def _print_network_connections(conns: Dict[str, Any]) -> None:
             pid = c["pid"] if c["pid"] is not None else "—"
             local = _format_endpoint(c["local_address"], c["local_port"])
             print(f"    {c['proto']:<5} {local:<24} PID {str(pid):>6}  {proc}")
+
+
+def _print_persistence(p: Dict[str, Any]) -> None:
+    """Gibt die Autostart-Persistenz aus (Fokus: nicht-MS-Aufgaben + Verdacht)."""
+    print("\n[Persistenz / Autostart]")
+
+    if not p["supported"]:
+        print("  Nicht unterstützt (nur unter Windows verfügbar).")
+        return
+
+    summary = p["summary"]
+    print(f"  Registry-Run  : {summary['registry_run_count']}")
+    print(f"  Autostart-Ord.: {summary['startup_items_count']}")
+    print(f"  Geplante Tasks: {summary['scheduled_tasks_count']}")
+    print(f"  Auto-Dienste  : {summary['autostart_services_count']}")
+    print(f"  Verdächtig    : {summary['suspicious_count']} (Pfad in temp/tmp/downloads)")
+
+    # Registry-Run-Einträge sind wenige und sehr aussagekräftig -> alle zeigen
+    if p["registry_run"]:
+        print("\n  Registry-Run-Einträge:")
+        for e in p["registry_run"]:
+            flag = "  [!]" if e["suspicious"] else ""
+            print(f"    {e['hive']}\\...\\{e['name']}{flag}")
+            print(f"        -> {e['command']}")
+
+    if p["startup_folders"]:
+        print("\n  Autostart-Ordner:")
+        for e in p["startup_folders"]:
+            flag = "  [!]" if e["suspicious"] else ""
+            print(f"    ({e['scope']}) {e['entry']}{flag}")
+
+    # Geplante Aufgaben: nur die nicht von Microsoft mitgelieferten zeigen
+    custom_tasks = [t for t in p["scheduled_tasks"] if not t["is_microsoft"]]
+    if custom_tasks:
+        print(f"\n  Geplante Aufgaben (nicht-Microsoft, {len(custom_tasks)}):")
+        for t in custom_tasks[:15]:
+            flag = "  [!]" if t["suspicious"] else ""
+            exe = t["execute"] or "<keine Aktion>"
+            print(f"    {t['path']}{t['name']}{flag}")
+            print(f"        -> {exe}")
+
+    suspicious_services = [s for s in p["services"] if s["suspicious"]]
+    if suspicious_services:
+        print(f"\n  Verdächtige Auto-Dienste ({len(suspicious_services)}):")
+        for s in suspicious_services:
+            print(f"    {s['name']} -> {s['binpath']}")
+
+    for err in p["errors"]:
+        print(f"  ! {err['source']}: {err['error']}")
 
 
 def print_port_scan(scan_result: Dict[str, Any]) -> None:
