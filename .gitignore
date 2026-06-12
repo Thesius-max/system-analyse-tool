@@ -5,6 +5,10 @@ venv/
 *.json.bak
 report*.json
 
+# USB-/Embedded-Build-Artefakte
+/dist/
+/.build/
+
 # Claude Code (lokal, nicht committen)
 CLAUDE.md
 .claude/

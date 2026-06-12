@@ -1,3 +1,6 @@
-psutil
-py-cpuinfo
-nvidia-ml-py
+# Versionen gepinnt für reproduzierbare (auch offline/USB-)Builds.
+# psutil ist eine kompilierte C-Erweiterung (abi3-Wheel, arch-spezifisch);
+# py-cpuinfo und nvidia-ml-py sind reines Python.
+psutil==7.2.2
+py-cpuinfo==9.0.0
+nvidia-ml-py==13.610.43

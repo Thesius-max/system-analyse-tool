@@ -95,6 +95,21 @@ python -m unittest discover -s tests -t .
 Reine stdlib, keine Zusatzpakete nötig (läuft auch unter pytest, falls
 installiert).
 
+## Portabler Einsatz (USB, offline)
+
+Für den IR-Feldeinsatz gibt es unter `deploy/` einen Build, der das Tool mit
+einer mitgelieferten **Embedded-Python-Umgebung** bündelt – läuft ohne
+Installation und ohne Internet auf einem Windows-Zielrechner, Quellcode bleibt
+lesbar (keine eingefrorene Binary):
+
+```
+powershell -ExecutionPolicy Bypass -File deploy\build_usb.ps1
+```
+
+Erzeugt `dist\usb\` (auf den Stick kopieren). Vor Ort `run.bat` starten – es
+fordert Adminrechte an und schreibt Report + JSON nach `out\` auf den Stick.
+Details und Feld-Hinweise: `deploy/README-USB.md`.
+
 ## Hinweis
 
 Den Portscanner nur gegen eigene Systeme oder mit ausdrücklicher Erlaubnis
