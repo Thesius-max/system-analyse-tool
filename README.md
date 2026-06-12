@@ -22,6 +22,9 @@ defensive Sicherheit / Systemadministration).
 - **IOC-Abgleich**: gleicht den aktuellen Zustand gegen eine IOC-Liste ab —
   SHA256/MD5 von Executables (laufende Prozesse + geplante Aufgaben), Remote-IPs
   der Verbindungen (C2) und Dateinamen. Siehe `iocs.example.txt` für das Format.
+- **Report-Export**: schreibt einen IR-Report als Markdown oder HTML (Format per
+  Dateiendung) mit Severity-Hervorhebung; bezieht IOC-Treffer mit ein, falls
+  `--ioc` mitläuft.
 - **TCP-Portscanner**: paralleler Connect-Scan mit flexibler Portangabe
   (`1-1024`, `22,80,443`, Kombinationen)
 - **JSON-Export** aller Ergebnisse für die Weiterverarbeitung
@@ -52,6 +55,10 @@ python systeminfo.py --diff baseline.json
 # Aktuellen Zustand gegen eine IOC-Liste abgleichen (Hash/IP/Dateiname)
 python systeminfo.py --ioc iocs.example.txt
 
+# IR-Report schreiben (Markdown oder HTML je nach Endung; mit IOC-Sektion)
+python systeminfo.py --report report.md
+python systeminfo.py --ioc iocs.example.txt --report report.html
+
 # Diff und zugleich neue Baseline schreiben
 python systeminfo.py --diff baseline.json --json baseline_neu.json
 
@@ -68,7 +75,8 @@ python systeminfo.py --scan-ports 192.168.1.1 --ports 22,80,443,8000-8100
 | ---------------- | ---------------------------------------------------------- |
 | `systeminfo.py`  | Schlanker CLI-Einstiegspunkt (Argumente, Orchestrierung)   |
 | `collectors/`    | Passive Host-Datensammler, je Quelle ein Modul (os, cpu, memory, disk, network, network_connections, persistence, gpu, processes); jede Funktion liefert ein JSON-fähiges Dict, `collect_system_info()` führt sie zusammen |
-| `report.py`      | Ausgabe-Layer: rendert die Daten-Dicts menschenlesbar      |
+| `report.py`      | Terminal-Ausgabe-Layer: rendert die Daten-Dicts menschenlesbar |
+| `report_export.py` | Datei-Report-Layer: rendert einen Snapshot nach Markdown/HTML mit Severity |
 | `diff.py`        | Vergleicht zwei Snapshots (Baseline vs. aktuell) und meldet neue/verschwundene Einträge je IR-Kategorie |
 | `ioc.py`         | Gleicht einen Snapshot gegen eine IOC-Liste ab (Hash/IP/Dateiname) |
 | `port_scan.py`   | Aktiver TCP-Portscanner (ThreadPool, strukturierte Ergebnisse) |

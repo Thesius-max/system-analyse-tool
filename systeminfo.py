@@ -15,6 +15,7 @@
 # python systeminfo.py --json baseline.json / Analyse + Snapshot speichern
 # python systeminfo.py --diff baseline.json / Aktuellen Zustand gegen Snapshot vergleichen
 # python systeminfo.py --ioc iocs.txt / Snapshot gegen IOC-Liste abgleichen
+# python systeminfo.py --report report.md / Report als Markdown speichern (.html -> HTML)
 # python systeminfo.py --scan-ports [IP-Adresse] / Scannt Default-Ports 1-1024
 # python systeminfo.py --scan-ports [IP-Adresse] --ports [Ports eingeben] / Custom-Portliste
 
@@ -27,6 +28,7 @@ from diff import compute_diff
 from ioc import load_iocs, match_iocs
 from port_scan import scan_ports
 from report import print_diff, print_human_readable, print_ioc_matches, print_port_scan
+from report_export import write_report
 
 
 def _write_json(data: Any, path: str) -> None:
@@ -55,6 +57,11 @@ def main() -> None:
         "--ioc",
         metavar="DATEI",
         help="Gleiche den aktuellen Zustand gegen eine IOC-Liste ab (Hash/IP/Dateiname).",
+    )
+    parser.add_argument(
+        "--report",
+        metavar="DATEI",
+        help="Schreibe einen IR-Report; Format per Endung (.md -> Markdown, .html -> HTML).",
     )
     parser.add_argument(
         "--scan-ports",
@@ -100,13 +107,19 @@ def main() -> None:
     print_human_readable(info)
 
     # optionaler IOC-Abgleich gegen den frisch gesammelten Zustand
+    ioc_result = None
     if args.ioc:
         try:
             iocs = load_iocs(args.ioc)
         except OSError as e:
             print(f"\n[!] IOC-Datei konnte nicht gelesen werden: {e}")
         else:
-            print_ioc_matches(match_iocs(info, iocs))
+            ioc_result = match_iocs(info, iocs)
+            print_ioc_matches(ioc_result)
+
+    if args.report:
+        fmt = write_report(args.report, info, ioc_result=ioc_result)
+        print(f"\n[+] {fmt.upper()}-Report gespeichert in: {args.report}")
 
     if args.json:
         _write_json(info, args.json)
