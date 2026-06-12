@@ -12,6 +12,8 @@
 #
 # Nutzung im Terminal:
 # python systeminfo.py / Nur Systemanalyse
+# python systeminfo.py --json baseline.json / Analyse + Snapshot speichern
+# python systeminfo.py --diff baseline.json / Aktuellen Zustand gegen Snapshot vergleichen
 # python systeminfo.py --scan-ports [IP-Adresse] / Scannt Default-Ports 1-1024
 # python systeminfo.py --scan-ports [IP-Adresse] --ports [Ports eingeben] / Custom-Portliste
 
@@ -20,8 +22,9 @@ import json
 from typing import Any
 
 from collectors import collect_system_info
+from diff import compute_diff
 from port_scan import scan_ports
-from report import print_human_readable, print_port_scan
+from report import print_diff, print_human_readable, print_port_scan
 
 
 def _write_json(data: Any, path: str) -> None:
@@ -40,6 +43,11 @@ def main() -> None:
         "--json",
         metavar="DATEI",
         help="Speichere die Daten als JSON-Datei.",
+    )
+    parser.add_argument(
+        "--diff",
+        metavar="BASELINE",
+        help="Vergleiche den aktuellen Zustand gegen einen JSON-Snapshot (Baseline).",
     )
     parser.add_argument(
         "--scan-ports",
@@ -61,6 +69,23 @@ def main() -> None:
         print_port_scan(scan_result)
         if args.json:
             _write_json(scan_result, args.json)
+        return
+
+    # Diff-Modus: Baseline laden, aktuellen Zustand sammeln, vergleichen
+    if args.diff:
+        try:
+            with open(args.diff, "r", encoding="utf-8") as f:
+                baseline = json.load(f)
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"[!] Baseline konnte nicht gelesen werden: {e}")
+            return
+
+        info = collect_system_info()
+        result = compute_diff(baseline, info)
+        print_diff(result)
+        # optional den frischen Zustand als neue Baseline mitspeichern
+        if args.json:
+            _write_json(info, args.json)
         return
 
     # Standardmodus: vollständige Systemanalyse

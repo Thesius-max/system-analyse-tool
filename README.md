@@ -39,8 +39,15 @@ Benötigt Python 3.10+ (wegen `X | None`-Typannotationen).
 # Vollständige Systemanalyse im Terminal
 python systeminfo.py
 
-# Analyse zusätzlich als JSON speichern
-python systeminfo.py --json report.json
+# Analyse zusätzlich als JSON speichern (dient zugleich als Baseline)
+python systeminfo.py --json baseline.json
+
+# Aktuellen Zustand gegen eine frühere Baseline vergleichen
+# (zeigt neue/verschwundene Listener, Persistenz-Einträge und Prozesse)
+python systeminfo.py --diff baseline.json
+
+# Diff und zugleich neue Baseline schreiben
+python systeminfo.py --diff baseline.json --json baseline_neu.json
 
 # Portscan (Standard: Ports 1-1024)
 python systeminfo.py --scan-ports 192.168.1.1
@@ -56,6 +63,7 @@ python systeminfo.py --scan-ports 192.168.1.1 --ports 22,80,443,8000-8100
 | `systeminfo.py`  | Schlanker CLI-Einstiegspunkt (Argumente, Orchestrierung)   |
 | `collectors/`    | Passive Host-Datensammler, je Quelle ein Modul (os, cpu, memory, disk, network, network_connections, persistence, gpu, processes); jede Funktion liefert ein JSON-fähiges Dict, `collect_system_info()` führt sie zusammen |
 | `report.py`      | Ausgabe-Layer: rendert die Daten-Dicts menschenlesbar      |
+| `diff.py`        | Vergleicht zwei Snapshots (Baseline vs. aktuell) und meldet neue/verschwundene Einträge je IR-Kategorie |
 | `port_scan.py`   | Aktiver TCP-Portscanner (ThreadPool, strukturierte Ergebnisse) |
 
 Erweiterung um neue Datenquellen: ein Modul in `collectors/` anlegen, die

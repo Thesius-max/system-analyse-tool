@@ -216,6 +216,86 @@ def _print_persistence(p: Dict[str, Any]) -> None:
         print(f"  ! {err['source']}: {err['error']}")
 
 
+def _fmt_diff_listening(c: Dict[str, Any]) -> str:
+    return (
+        f"{c.get('proto')} {c.get('local_address')}:{c.get('local_port')} "
+        f"({c.get('process') or '?'} PID {c.get('pid')})"
+    )
+
+
+def _fmt_diff_registry(e: Dict[str, Any]) -> str:
+    return f"{e.get('hive')}\\...\\{e.get('name')} -> {e.get('command')}"
+
+
+def _fmt_diff_startup(e: Dict[str, Any]) -> str:
+    return f"({e.get('scope')}) {e.get('entry')}"
+
+
+def _fmt_diff_task(t: Dict[str, Any]) -> str:
+    return f"{t.get('path')}{t.get('name')} -> {t.get('execute')}"
+
+
+def _fmt_diff_service(s: Dict[str, Any]) -> str:
+    return f"{s.get('name')} -> {s.get('binpath')}"
+
+
+def _fmt_diff_process(p: Dict[str, Any]) -> str:
+    return f"{p.get('name')} ({p.get('exe')})"
+
+
+_DIFF_FORMATTERS = {
+    "listening": _fmt_diff_listening,
+    "registry_run": _fmt_diff_registry,
+    "startup_folders": _fmt_diff_startup,
+    "scheduled_tasks": _fmt_diff_task,
+    "services": _fmt_diff_service,
+    "processes": _fmt_diff_process,
+}
+
+
+def print_diff(result: Dict[str, Any]) -> None:
+    """Gibt das Ergebnis-Dict von compute_diff() formatiert aus."""
+    print("=" * 60)
+    print("SNAPSHOT-DIFF (Veränderungen gegenüber der Baseline)")
+    print("=" * 60)
+
+    if not result.get("valid"):
+        print(f"\n[!] {result.get('error')}")
+        return
+
+    if result["baseline_host"] != result["current_host"]:
+        print(
+            f"\n[!] Achtung: Baseline-Host '{result['baseline_host']}' weicht vom "
+            f"aktuellen Host '{result['current_host']}' ab – Vergleich evtl. nicht sinnvoll."
+        )
+
+    if result["unavailable_categories"]:
+        print(
+            "\n[i] Nicht in der Baseline enthalten (übersprungen): "
+            + ", ".join(result["unavailable_categories"])
+        )
+
+    summary = result["summary"]
+    print(f"\nNeu: {summary['total_added']}   Verschwunden: {summary['total_removed']}\n")
+
+    for cid, cat in result["categories"].items():
+        added = cat["added"]
+        removed = cat["removed"]
+        if not added and not removed:
+            continue
+
+        fmt = _DIFF_FORMATTERS.get(cid, lambda x: str(x))
+        print(f"[{cat['label']}]  +{len(added)} / -{len(removed)}")
+        for it in added:
+            print(f"  + {fmt(it)}")
+        for it in removed:
+            print(f"  - {fmt(it)}")
+        print()
+
+    if summary["total_added"] == 0 and summary["total_removed"] == 0:
+        print("Keine Veränderungen gegenüber der Baseline.")
+
+
 def print_port_scan(scan_result: Dict[str, Any]) -> None:
     """Gibt das Ergebnis-Dict von scan_ports() formatiert aus."""
     print("=" * 60)
