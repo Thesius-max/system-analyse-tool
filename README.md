@@ -12,6 +12,10 @@ defensive Sicherheit / Systemadministration).
   (z. B. Programme, die aus `Temp`- oder `Downloads`-Ordnern laufen);
   Prozesse ohne lesbaren Pfad (AccessDenied) werden separat als "unbekannt"
   gezählt
+- **Netzwerkverbindungen**: offene Sockets verknüpft mit der besitzenden
+  PID/dem Prozess; hebt lauschende Sockets (mögliche Backdoors) und aktive
+  Verbindungen (mögliche C2-Beacons) hervor. Vollständige Prozesszuordnung
+  fremder Verbindungen kann erhöhte Rechte erfordern.
 - **TCP-Portscanner**: paralleler Connect-Scan mit flexibler Portangabe
   (`1-1024`, `22,80,443`, Kombinationen)
 - **JSON-Export** aller Ergebnisse für die Weiterverarbeitung
@@ -47,7 +51,7 @@ python systeminfo.py --scan-ports 192.168.1.1 --ports 22,80,443,8000-8100
 | Datei / Paket    | Inhalt                                                     |
 | ---------------- | ---------------------------------------------------------- |
 | `systeminfo.py`  | Schlanker CLI-Einstiegspunkt (Argumente, Orchestrierung)   |
-| `collectors/`    | Passive Host-Datensammler, je Quelle ein Modul (os, cpu, memory, disk, network, gpu, processes); jede Funktion liefert ein JSON-fähiges Dict, `collect_system_info()` führt sie zusammen |
+| `collectors/`    | Passive Host-Datensammler, je Quelle ein Modul (os, cpu, memory, disk, network, network_connections, gpu, processes); jede Funktion liefert ein JSON-fähiges Dict, `collect_system_info()` führt sie zusammen |
 | `report.py`      | Ausgabe-Layer: rendert die Daten-Dicts menschenlesbar      |
 | `port_scan.py`   | Aktiver TCP-Portscanner (ThreadPool, strukturierte Ergebnisse) |
 

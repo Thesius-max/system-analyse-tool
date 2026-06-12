@@ -15,6 +15,7 @@ from .cpu import get_cpu_info
 from .memory import get_memory_info
 from .disk import get_disk_info
 from .network import get_network_info
+from .network_connections import get_network_connections
 from .gpu import get_gpu_info
 from .processes import analyze_processes
 
@@ -24,6 +25,7 @@ __all__ = [
     "get_memory_info",
     "get_disk_info",
     "get_network_info",
+    "get_network_connections",
     "get_gpu_info",
     "analyze_processes",
     "collect_system_info",
@@ -38,6 +40,7 @@ def collect_system_info() -> Dict[str, Any]:
         "memory": get_memory_info(),
         "disk": get_disk_info(),
         "network": get_network_info(),
+        "network_connections": get_network_connections(),
         "gpus": get_gpu_info(),
         "processes": analyze_processes(),
     }

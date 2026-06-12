@@ -110,6 +110,9 @@ def print_human_readable(info: Dict[str, Any]) -> None:
             if temp is not None:
                 print(f"    Temperatur  : {temp} °C")
 
+    # Netzwerkverbindungen (mit Prozess)
+    _print_network_connections(info["network_connections"])
+
     # Prozesse
     proc_info = info["processes"]
     summary = proc_info["summary"]
@@ -128,6 +131,37 @@ def print_human_readable(info: Dict[str, Any]) -> None:
             print(f"    PID {p['pid']:>5} | {name:<25} | {exe}")
 
     print("\n" + "=" * 60)
+
+
+def _format_endpoint(ip: Any, port: Any) -> str:
+    """Stellt 'ip:port' dar; fehlende Teile werden zu '*'."""
+    return f"{ip if ip is not None else '*'}:{port if port is not None else '*'}"
+
+
+def _print_network_connections(conns: Dict[str, Any]) -> None:
+    """Gibt die Netzwerkverbindungen aus (Fokus: lauschende Sockets je Prozess)."""
+    summary = conns["summary"]
+
+    print("\n[Netzwerkverbindungen]")
+    print(f"  Gesamt        : {summary['total']}")
+    print(f"  Lauschend     : {summary['listening_count']}")
+    print(f"  Aktiv (estab.): {summary['established_count']}")
+    print(
+        f"  Ohne Prozess  : {summary['without_process']} "
+        "(PID nicht auflösbar, evtl. erhöhte Rechte nötig)"
+    )
+
+    for err in conns["errors"]:
+        print(f"  ! {err['error']}: {err['msg']}")
+
+    listening = conns["listening"]
+    if listening:
+        print("\n  Lauschende Sockets (Top 15):")
+        for c in listening[:15]:
+            proc = c["process"] or "<unbekannt>"
+            pid = c["pid"] if c["pid"] is not None else "—"
+            local = _format_endpoint(c["local_address"], c["local_port"])
+            print(f"    {c['proto']:<5} {local:<24} PID {str(pid):>6}  {proc}")
 
 
 def print_port_scan(scan_result: Dict[str, Any]) -> None:
