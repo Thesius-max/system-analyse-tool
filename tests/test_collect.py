@@ -8,6 +8,7 @@ Datei-Report, IOC-Abgleich, Diff) dürfen nicht crashen. Alle Collector sind
 gemockt (keine echten Systemaufrufe, schnell und deterministisch).
 """
 
+import copy
 import io
 import unittest
 from contextlib import ExitStack, redirect_stdout
@@ -18,6 +19,11 @@ from diff import compute_diff
 from ioc import match_iocs
 from report import print_human_readable
 from report_export import build_report, render_html, render_markdown
+
+# Form muss dem Vertrag in tests/test_contract.py entsprechen (wird dort geprüft)
+_LISTEN = {"pid": 10, "process": "web.exe", "exe": "C:\\web.exe", "username": "user",
+           "proto": "TCP", "family": "IPv4", "local_address": "0.0.0.0", "local_port": 80,
+           "remote_address": None, "remote_port": None, "status": "LISTEN"}
 
 FAKE = {
     "get_os_info": {"hostname": "HOST", "os": "Windows", "os_release": "11",
@@ -33,9 +39,9 @@ FAKE = {
     "get_network_connections": {
         "summary": {"total": 1, "listening_count": 1, "established_count": 0, "without_process": 0},
         "errors": [],
-        "listening": [{"proto": "TCP", "local_address": "0.0.0.0", "local_port": 80,
-                       "pid": 10, "process": "web.exe"}],
-        "all": [],
+        "listening": [_LISTEN],
+        "established": [],
+        "all": [_LISTEN],
     },
     "get_persistence": {
         "supported": True, "registry_run": [], "startup_folders": [],
@@ -51,8 +57,9 @@ FAKE = {
     "get_gpu_info": [],
     "analyze_processes": {
         "summary": {"total_processes": 1, "suspicious_count": 0, "unknown_count": 0, "errors": 0},
-        "suspicious": [], "unknown": [],
-        "all": [{"pid": 10, "name": "web.exe", "exe": "C:\\web.exe"}],
+        "suspicious": [], "unknown": [], "errors": [],
+        "all": [{"pid": 10, "name": "web.exe", "exe": "C:\\web.exe",
+                 "username": "user", "cmdline": ["C:\\web.exe"]}],
     },
 }
 
@@ -74,7 +81,9 @@ def collect(failing: str | None = None):
             if fn == failing:
                 stack.enter_context(mock.patch(f"collectors.{fn}", side_effect=RuntimeError("boom")))
             else:
-                stack.enter_context(mock.patch(f"collectors.{fn}", return_value=value))
+                # tiefe Kopie: Tests dürfen den Snapshot verändern, ohne FAKE
+                # für nachfolgende Tests zu verfälschen
+                stack.enter_context(mock.patch(f"collectors.{fn}", return_value=copy.deepcopy(value)))
         return collectors.collect_system_info()
 
 

@@ -1,5 +1,5 @@
 """
-Tests für collectors.processes._is_path_suspicious().
+Tests für collectors.processes (_is_path_suspicious() und analyze_processes()).
 
 Die Funktion erwartet einen nicht-leeren Pfad-String (der None-Fall wird vom
 Aufrufer in analyze_processes() separat behandelt). Sie normalisiert über
@@ -9,8 +9,9 @@ wie "Temperature" oder "Downloads2" nicht fälschlich anschlagen.
 """
 
 import unittest
+from unittest import mock
 
-from collectors.processes import _is_path_suspicious
+from collectors.processes import _is_path_suspicious, analyze_processes
 
 
 class SuspiciousPathTests(unittest.TestCase):
@@ -53,6 +54,65 @@ class PrecisionTests(unittest.TestCase):
 
     def test_downloads2_folder_is_not_flagged(self):
         self.assertFalse(_is_path_suspicious(r"C:\Downloads2\app.exe"))
+
+
+class _FakeProc:
+    """Minimaler psutil.Process-Ersatz: process_iter(attrs) befüllt .info."""
+
+    def __init__(self, pid, name, exe):
+        self.pid = pid
+        self.info = {"pid": pid, "name": name, "exe": exe, "username": None, "cmdline": None}
+
+
+class AnalyzeProcessesTests(unittest.TestCase):
+    """
+    Phase 6.3: Kernregeln aus CLAUDE.md am echten analyze_processes().
+
+    psutil.process_iter(attrs) fängt AccessDenied je Attribut selbst ab und
+    setzt den Wert auf None – ein nicht lesbarer Pfad kommt also als exe=None an.
+    """
+
+    PROCS = [
+        _FakeProc(0, "System Idle Process", None),
+        _FakeProc(4, "System", None),
+        _FakeProc(100, "lsass.exe", None),                          # AccessDenied
+        _FakeProc(200, "evil.exe", r"C:\Users\x\AppData\Local\Temp\evil.exe"),
+        _FakeProc(300, "explorer.exe", r"C:\Windows\explorer.exe"),
+    ]
+
+    def _analyze(self, system="Windows", procs=None):
+        with mock.patch("collectors.processes.platform.system", return_value=system), \
+             mock.patch("collectors.processes.psutil.process_iter", return_value=procs or self.PROCS):
+            return analyze_processes()
+
+    def test_exe_none_is_unknown_not_suspicious(self):
+        result = self._analyze()
+        self.assertIn(100, [p["pid"] for p in result["unknown"]])
+        self.assertNotIn(100, [p["pid"] for p in result["suspicious"]])
+
+    def test_temp_exe_is_suspicious(self):
+        result = self._analyze()
+        self.assertEqual([p["pid"] for p in result["suspicious"]], [200])
+
+    def test_windows_kernel_pids_are_excluded(self):
+        result = self._analyze()
+        flagged = {p["pid"] for p in result["unknown"] + result["suspicious"]}
+        self.assertFalse(flagged & {0, 4})
+        # ... werden aber weiterhin gezählt und aufgelistet
+        self.assertEqual(result["summary"]["total_processes"], 5)
+
+    def test_pid_4_is_not_excluded_outside_windows(self):
+        result = self._analyze(system="Linux", procs=[_FakeProc(4, "kworker", None)])
+        self.assertEqual([p["pid"] for p in result["unknown"]], [4])
+
+    def test_summary_counts(self):
+        s = self._analyze()["summary"]
+        self.assertEqual((s["suspicious_count"], s["unknown_count"]), (1, 1))
+
+    def test_requests_expected_attrs(self):
+        with mock.patch("collectors.processes.psutil.process_iter", return_value=[]) as it:
+            analyze_processes()
+        self.assertEqual(set(it.call_args.args[0]), {"pid", "name", "exe", "username", "cmdline"})
 
 
 if __name__ == "__main__":

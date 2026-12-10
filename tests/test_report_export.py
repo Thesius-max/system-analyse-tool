@@ -50,23 +50,31 @@ def make_snapshot(susp_persist=0, susp_proc=0, hostname="HOST1"):
     }
 
 
+def section(report, title):
+    """Sektion per Titel statt per Position (Reihenfolge ist kein Vertrag)."""
+    matches = [s for s in report.sections if s.title == title]
+    if len(matches) != 1:
+        raise AssertionError(f"Sektion {title!r} {len(matches)}x gefunden")
+    return matches[0]
+
+
 class SeverityTests(unittest.TestCase):
     def test_clean_snapshot_is_info(self):
         report = build_report(make_snapshot())
-        self.assertEqual(report.sections[0].severity, SEV_INFO)
+        self.assertEqual(section(report, "Findings").severity, SEV_INFO)
 
     def test_suspicious_persistence_is_warn(self):
         report = build_report(make_snapshot(susp_persist=1))
-        self.assertEqual(report.sections[0].severity, SEV_WARN)
+        self.assertEqual(section(report, "Findings").severity, SEV_WARN)
 
     def test_suspicious_process_is_warn(self):
         report = build_report(make_snapshot(susp_proc=1))
-        self.assertEqual(report.sections[0].severity, SEV_WARN)
+        self.assertEqual(section(report, "Findings").severity, SEV_WARN)
 
     def test_ioc_hit_is_high(self):
         ioc = {"summary": {"total_matches": 1, "files_hashed": 1}, "ioc_counts": {"sha256": 1, "md5": 0, "ip": 0, "filename": 0}, "matches": []}
         report = build_report(make_snapshot(), ioc_result=ioc)
-        self.assertEqual(report.sections[0].severity, SEV_HIGH)
+        self.assertEqual(section(report, "Findings").severity, SEV_HIGH)
 
 
 class SectionPresenceTests(unittest.TestCase):
@@ -82,6 +90,25 @@ class SectionPresenceTests(unittest.TestCase):
         invalid = {"valid": False, "error": "x"}
         titles = [s.title for s in build_report(make_snapshot(), diff_result=invalid).sections]
         self.assertNotIn("Snapshot-Diff", titles)
+
+    def test_diff_section_with_changes(self):
+        valid = {
+            "valid": True,
+            "summary": {"total_added": 2, "total_removed": 1},
+            "categories": {
+                "processes": {"label": "Prozesse (nach exe)", "added": [{}, {}], "removed": [{}]},
+                "services": {"label": "Auto-Start-Dienste", "added": [], "removed": []},
+            },
+        }
+        sec = section(build_report(make_snapshot(), diff_result=valid), "Snapshot-Diff")
+        self.assertEqual(sec.severity, SEV_WARN)
+        self.assertEqual(dict(sec.kv), {"Neu": "2", "Verschwunden": "1"})
+        self.assertEqual(sec.bullets, ["Prozesse (nach exe): +2 / -1"])
+
+    def test_diff_section_without_changes_is_info(self):
+        valid = {"valid": True, "summary": {"total_added": 0, "total_removed": 0}, "categories": {}}
+        sec = section(build_report(make_snapshot(), diff_result=valid), "Snapshot-Diff")
+        self.assertEqual(sec.severity, SEV_INFO)
 
 
 class RenderTests(unittest.TestCase):

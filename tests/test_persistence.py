@@ -8,6 +8,7 @@ und /temp/ usw.) sowie die Env-Var-Form %temp%/%tmp% für den Fall, dass die
 Umgebungsvariable selbst der Temp-Ordner ist. None/leer -> False.
 """
 
+import json
 import subprocess
 import unittest
 from unittest import mock
@@ -88,6 +89,47 @@ class ScheduledTaskParsingTests(unittest.TestCase):
         with mock.patch("collectors.persistence.subprocess.run", return_value=_completed(out)):
             tasks = _collect_scheduled_tasks([])
         self.assertEqual([t["name"] for t in tasks], ["Überwachung"])
+
+    # --- Phase 6.4: Form der ConvertTo-Json-Ausgabe -----------------------
+
+    def _parse(self, stdout, errors=None):
+        with mock.patch("collectors.persistence.subprocess.run", return_value=_completed(stdout)):
+            return _collect_scheduled_tasks(errors if errors is not None else [])
+
+    def test_single_object_and_list_give_same_result(self):
+        # ConvertTo-Json liefert bei genau einem Task ein Objekt statt einer Liste
+        task = {"Name": "A", "Path": "\\", "State": "Ready", "Author": "x",
+                "Execute": "C:\\a.exe", "Arguments": "-q"}
+        self.assertEqual(self._parse(json.dumps(task)), self._parse(json.dumps([task])))
+
+    def test_fields_and_flags(self):
+        out = json.dumps([
+            {"Name": "Evil", "Path": "\\", "State": "Ready", "Author": None,
+             "Execute": "C:\\Users\\x\\Downloads\\e.exe", "Arguments": None},
+            {"Name": "Defrag", "Path": "\\Microsoft\\Windows\\Defrag\\", "State": "Disabled",
+             "Author": None, "Execute": None, "Arguments": None},
+        ])
+        evil, defrag = self._parse(out)
+        self.assertEqual(set(evil), {"name", "path", "state", "author", "execute",
+                                     "arguments", "is_microsoft", "suspicious"})
+        self.assertTrue(evil["suspicious"])
+        self.assertFalse(evil["is_microsoft"])
+        self.assertTrue(defrag["is_microsoft"])
+        self.assertFalse(defrag["suspicious"])   # execute=None (z. B. ComHandler)
+        self.assertEqual(defrag["state"], "Disabled")
+
+    def test_invalid_json_is_reported(self):
+        errors = []
+        self.assertEqual(self._parse("{kaputt", errors), [])
+        self.assertEqual(errors[0]["source"], "scheduled_tasks")
+        self.assertEqual(errors[0]["error"], "JSONDecodeError")
+
+    def test_powershell_failure_is_reported(self):
+        errors = []
+        err = subprocess.CalledProcessError(1, "powershell")
+        with mock.patch("collectors.persistence.subprocess.run", side_effect=err):
+            self.assertEqual(_collect_scheduled_tasks(errors), [])
+        self.assertEqual(errors[0]["error"], "CalledProcessError")
 
 
 if __name__ == "__main__":

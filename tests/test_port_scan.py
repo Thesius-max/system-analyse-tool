@@ -1,14 +1,16 @@
 """
-Tests für port_scan._parse_port_spec().
+Tests für port_scan (_parse_port_spec() und scan_ports()).
 
 Stdlib-unittest. Deckt die Portspezifikations-Syntax und die Randfälle ab, die
 sonst leicht still kaputtgehen (typografische Striche, Dedup, Grenzen 1..65535,
 ungültige Teile werden ignoriert statt zu crashen).
 """
 
+import socket
 import unittest
+from unittest import mock
 
-from port_scan import _parse_port_spec
+from port_scan import _parse_port_spec, scan_ports
 
 
 class SingleAndListTests(unittest.TestCase):
@@ -106,6 +108,64 @@ class InvalidInputTests(unittest.TestCase):
 
     def test_invalid_parts_do_not_break_valid_ones(self):
         self.assertEqual(_parse_port_spec("abc,22,x-y,80-82"), [22, 80, 81, 82])
+
+    def test_huge_range_is_clamped_quickly(self):
+        # Regression Quick Win 4.3: vorher iterierte die Schleife über den
+        # ganzen Bereich
+        ports = _parse_port_spec("1-999999999")
+        self.assertEqual((len(ports), ports[0], ports[-1]), (65535, 1, 65535))
+
+
+class ScanPortsTests(unittest.TestCase):
+    """
+    Phase 6.5: scan_ports() gegen einen eigenen Loopback-Listener (kein
+    fremdes Ziel, kein Netzwerkzugriff nach außen).
+
+    Geschlossene Ports werden nur als "nicht offen" geprüft: Windows meldet
+    RST auf Loopback teils erst nach ~2 s, bei 0,5 s Timeout erscheint der Port
+    dann als Fehler statt als geschlossen (siehe Plan 4.2).
+    """
+
+    def setUp(self):
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen()
+        self.open_port = self.listener.getsockname()[1]
+
+    def tearDown(self):
+        self.listener.close()
+
+    def _closed_port(self) -> int:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        return port
+
+    def test_listener_is_found_open(self):
+        result = scan_ports("127.0.0.1", str(self.open_port), timeout=2.0)
+        self.assertEqual(result["resolved_ip"], "127.0.0.1")
+        self.assertEqual([p["port"] for p in result["open_ports"]], [self.open_port])
+
+    def test_closed_port_is_not_open(self):
+        closed = self._closed_port()
+        result = scan_ports("127.0.0.1", f"{self.open_port},{closed}", timeout=0.5)
+        self.assertEqual(result["ports_requested"], sorted([self.open_port, closed]))
+        self.assertEqual([p["port"] for p in result["open_ports"]], [self.open_port])
+
+    def test_empty_spec(self):
+        result = scan_ports("127.0.0.1", "abc")
+        self.assertEqual(result["ports_requested"], [])
+        self.assertIsNone(result["resolved_ip"])
+        self.assertTrue(result["errors"])
+
+    def test_resolution_failure(self):
+        err = socket.gaierror(11001, "getaddrinfo failed")
+        with mock.patch("port_scan.socket.gethostbyname", side_effect=err):
+            result = scan_ports("gibt-es-nicht.invalid", "80")
+        self.assertIsNone(result["resolved_ip"])
+        self.assertEqual(result["open_ports"], [])
+        self.assertIn("Name-Auflösung fehlgeschlagen", result["errors"][0]["error"])
 
 
 if __name__ == "__main__":
