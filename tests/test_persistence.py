@@ -8,9 +8,11 @@ und /temp/ usw.) sowie die Env-Var-Form %temp%/%tmp% für den Fall, dass die
 Umgebungsvariable selbst der Temp-Ordner ist. None/leer -> False.
 """
 
+import subprocess
 import unittest
+from unittest import mock
 
-from collectors.persistence import _looks_suspicious
+from collectors.persistence import _collect_scheduled_tasks, _looks_suspicious
 
 
 class SuspiciousTests(unittest.TestCase):
@@ -56,6 +58,36 @@ class NotSuspiciousTests(unittest.TestCase):
 
     def test_windows_dir(self):
         self.assertFalse(_looks_suspicious(r"%windir%\system32\SecurityHealthSystray.exe"))
+
+
+def _completed(stdout):
+    return subprocess.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr="")
+
+
+class ScheduledTaskParsingTests(unittest.TestCase):
+    """Regression (Phase 0.1): Dekodierfehler/leere Ausgabe dürfen nicht crashen."""
+
+    def test_stdout_none_does_not_crash(self):
+        # subprocess liefert stdout=None, wenn das Dekodieren im Reader-Thread
+        # scheitert -> vorher AttributeError außerhalb des try.
+        errors = []
+        with mock.patch("collectors.persistence.subprocess.run", return_value=_completed(None)):
+            self.assertEqual(_collect_scheduled_tasks(errors), [])
+        self.assertEqual(errors, [])
+
+    def test_requests_utf8_decoding(self):
+        with mock.patch("collectors.persistence.subprocess.run", return_value=_completed("")) as run:
+            _collect_scheduled_tasks([])
+        kwargs = run.call_args.kwargs
+        self.assertEqual(kwargs["encoding"], "utf-8")
+        self.assertEqual(kwargs["errors"], "replace")
+        self.assertIn("OutputEncoding", run.call_args.args[0][-1])
+
+    def test_umlaut_and_bom_are_parsed(self):
+        out = '\ufeff{"Name":"Überwachung","Path":"\\\\","State":"Ready","Execute":"C:\\\\x.exe"}'
+        with mock.patch("collectors.persistence.subprocess.run", return_value=_completed(out)):
+            tasks = _collect_scheduled_tasks([])
+        self.assertEqual([t["name"] for t in tasks], ["Überwachung"])
 
 
 if __name__ == "__main__":

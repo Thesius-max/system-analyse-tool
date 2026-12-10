@@ -1,22 +1,53 @@
-"""CPU-Informationen über py-cpuinfo und psutil."""
+"""CPU-Informationen über py-cpuinfo und psutil.
+
+Beide Quellen degradieren still: py-cpuinfo ist optional (fehlt es oder wirft
+es, bleiben Name/Architektur/Bits "Unbekannt"), und `psutil.cpu_freq` fehlt
+bzw. wirft auf manchen Plattformen (macOS ARM, Linux-VMs).
+"""
 
 from typing import Any, Dict
 
 import psutil
-from cpuinfo import get_cpu_info as _get_cpu_info_raw
+
+try:
+    from cpuinfo import get_cpu_info as _get_cpu_info_raw
+except ImportError:
+    _get_cpu_info_raw = None
+
+
+def _cpuinfo_raw() -> Dict[str, Any]:
+    """py-cpuinfo-Daten oder {} (startet intern einen Subprozess, kann werfen)."""
+    if _get_cpu_info_raw is None:
+        return {}
+    try:
+        return _get_cpu_info_raw() or {}
+    except Exception:
+        return {}
+
+
+def _cpu_freq() -> tuple[float | None, float | None]:
+    """(current_mhz, max_mhz) oder (None, None), wenn nicht ermittelbar."""
+    cpu_freq = getattr(psutil, "cpu_freq", None)
+    if cpu_freq is None:
+        return None, None
+    try:
+        freq = cpu_freq()
+    except Exception:
+        return None, None
+    if not freq:
+        return None, None
+    return freq.current, freq.max
 
 
 def get_cpu_info() -> Dict[str, Any]:
     """Nutzt py-cpuinfo und psutil, um CPU-Infos zu sammeln."""
-    info = _get_cpu_info_raw()
+    info = _cpuinfo_raw()
 
     cpu_name = info.get("brand_raw", "Unbekannt")
     arch = info.get("arch", "Unbekannt")
     bits = info.get("bits", "Unbekannt")
 
-    freq = psutil.cpu_freq()
-    current_mhz = freq.current if freq else None
-    max_mhz = freq.max if freq else None
+    current_mhz, max_mhz = _cpu_freq()
 
     return {
         "name": cpu_name,

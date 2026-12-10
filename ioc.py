@@ -51,7 +51,9 @@ def load_iocs(path: str) -> Dict[str, set]:
     """
     iocs: Dict[str, set] = {t: set() for t in IOC_TYPES}
 
-    with open(path, "r", encoding="utf-8") as f:
+    # utf-8-sig: ein BOM (Notepad/PowerShell) würde sonst still den ersten
+    # IOC verfälschen. Wirft OSError bzw. UnicodeDecodeError (ValueError).
+    with open(path, "r", encoding="utf-8-sig") as f:
         for line in f:
             token = line.split("#", 1)[0].strip()
             if not token:

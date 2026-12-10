@@ -25,18 +25,33 @@ import sys
 from typing import Any
 
 from collectors import collect_system_info
-from diff import compute_diff
+from diff import compute_diff, load_baseline
 from ioc import load_iocs, match_iocs
 from port_scan import scan_ports
 from report import print_diff, print_human_readable, print_ioc_matches, print_port_scan
-from report_export import write_report
+from report_export import write_report, write_text_atomic
 
 
-def _write_json(data: Any, path: str) -> None:
-    """Schreibt ein Daten-Dict als JSON-Datei und meldet den Pfad."""
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+def _write_json(data: Any, path: str) -> bool:
+    """Schreibt ein Daten-Dict atomar als JSON-Datei; Fehler werden gemeldet, nicht geworfen."""
+    try:
+        write_text_atomic(path, json.dumps(data, indent=2))
+    except (OSError, TypeError, ValueError) as e:
+        print(f"\n[!] JSON konnte nicht gespeichert werden ({path}): {e}")
+        return False
     print(f"\n[+] JSON-Daten gespeichert in: {path}")
+    return True
+
+
+def _write_report(path: str, info: Any, ioc_result: Any) -> bool:
+    """Schreibt den Datei-Report; Fehler werden gemeldet, nicht geworfen."""
+    try:
+        fmt = write_report(path, info, ioc_result=ioc_result)
+    except OSError as e:
+        print(f"\n[!] Report konnte nicht gespeichert werden ({path}): {e}")
+        return False
+    print(f"\n[+] {fmt.upper()}-Report gespeichert in: {path}")
+    return True
 
 
 def main() -> None:
@@ -92,44 +107,51 @@ def main() -> None:
             _write_json(scan_result, args.json)
         return
 
-    # Diff-Modus: Baseline laden, aktuellen Zustand sammeln, vergleichen
+    # Diff-Modus: Baseline laden, aktuellen Zustand sammeln, vergleichen.
+    # Baseline zuerst prüfen – ohne gültige Baseline ist der Lauf sinnlos.
     if args.diff:
         try:
-            with open(args.diff, "r", encoding="utf-8") as f:
-                baseline = json.load(f)
-        except (OSError, json.JSONDecodeError) as e:
+            baseline = load_baseline(args.diff)
+        except (OSError, ValueError) as e:
             print(f"[!] Baseline konnte nicht gelesen werden: {e}")
             return
 
         info = collect_system_info()
-        result = compute_diff(baseline, info)
-        print_diff(result)
-        # optional den frischen Zustand als neue Baseline mitspeichern
+        # optional den frischen Zustand als neue Baseline sichern – vor der
+        # Ausgabe, damit er auch bei einem Darstellungsfehler erhalten bleibt
         if args.json:
             _write_json(info, args.json)
+        result = compute_diff(baseline, info)
+        print_diff(result)
         return
 
-    # Standardmodus: vollständige Systemanalyse
+    # Standardmodus: vollständige Systemanalyse.
+    # IOC-Liste vor dem (langsamen) Sammeln laden. Ist sie unlesbar, wird
+    # gewarnt und ohne IOC-Abgleich weitergesammelt: run.bat übergibt --ioc
+    # automatisch, eine kaputte iocs.txt darf die Sicherung nicht verhindern.
+    iocs = None
+    if args.ioc:
+        try:
+            iocs = load_iocs(args.ioc)
+        except (OSError, ValueError) as e:
+            print(f"[!] IOC-Datei konnte nicht gelesen werden, IOC-Abgleich entfällt: {e}\n")
+
     info = collect_system_info()
+
+    # Beweissicherung zuerst: JSON vor jeder Ausgabe/Auswertung schreiben
+    if args.json:
+        _write_json(info, args.json)
+
     print_human_readable(info)
 
     # optionaler IOC-Abgleich gegen den frisch gesammelten Zustand
     ioc_result = None
-    if args.ioc:
-        try:
-            iocs = load_iocs(args.ioc)
-        except OSError as e:
-            print(f"\n[!] IOC-Datei konnte nicht gelesen werden: {e}")
-        else:
-            ioc_result = match_iocs(info, iocs)
-            print_ioc_matches(ioc_result)
+    if iocs is not None:
+        ioc_result = match_iocs(info, iocs)
+        print_ioc_matches(ioc_result)
 
     if args.report:
-        fmt = write_report(args.report, info, ioc_result=ioc_result)
-        print(f"\n[+] {fmt.upper()}-Report gespeichert in: {args.report}")
-
-    if args.json:
-        _write_json(info, args.json)
+        _write_report(args.report, info, ioc_result)
 
 
 if __name__ == "__main__":

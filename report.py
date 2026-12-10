@@ -14,19 +14,49 @@ def bytes_to_gb(value: int) -> float:
 
 
 def print_human_readable(info: Dict[str, Any]) -> None:
-    """Gibt die gesammelten Systeminformationen formatiert im Terminal aus."""
-    os_info = info["os"]
-    cpu = info["cpu"]
-    mem = info["memory"]
-    disk = info["disk"]
-    net = info["network"]
-    gpus = info["gpus"]
+    """
+    Gibt die gesammelten Systeminformationen formatiert im Terminal aus.
+
+    Abschnitte, deren Collector fehlgeschlagen ist (`collector_errors`) oder
+    die im Snapshot fehlen, werden mit Fehlerhinweis übersprungen statt die
+    ganze Ausgabe abzubrechen.
+    """
+    failed = {e.get("collector"): e for e in info.get("collector_errors", [])}
 
     print("=" * 60)
     print("SYSTEM-INFORMATIONEN")
     print("=" * 60)
 
-    # OS
+    if failed:
+        print(
+            f"\n[!] Unvollständige Daten: {len(failed)} Collector(s) fehlgeschlagen "
+            f"({', '.join(sorted(failed))})"
+        )
+
+    sections = [
+        ("os", "System", _print_os),
+        ("cpu", "CPU", _print_cpu),
+        ("memory", "RAM", _print_memory),
+        ("disk", "Storage", _print_disk),
+        ("network", "Netzwerk-Interfaces", _print_network),
+        ("gpus", "GPU(s)", _print_gpus),
+        ("network_connections", "Netzwerkverbindungen", _print_network_connections),
+        ("persistence", "Persistenz / Autostart", _print_persistence),
+        ("processes", "Prozesse", _print_processes),
+    ]
+    for key, title, printer in sections:
+        if key in failed or key not in info:
+            err = failed.get(key)
+            reason = f"{err.get('error')}: {err.get('msg')}" if err else "nicht im Snapshot"
+            print(f"\n[{title}]")
+            print(f"  [!] Nicht verfügbar – Collector-Fehler ({reason})")
+            continue
+        printer(info[key])
+
+    print("\n" + "=" * 60)
+
+
+def _print_os(os_info: Dict[str, Any]) -> None:
     print("\n[System]")
     print(f"  Hostname      : {os_info['hostname']}")
     print(
@@ -35,7 +65,8 @@ def print_human_readable(info: Dict[str, Any]) -> None:
     )
     print(f"  Version       : {os_info['os_version']}")
 
-    # CPU
+
+def _print_cpu(cpu: Dict[str, Any]) -> None:
     print("\n[CPU]")
     print(f"  Name          : {cpu['name']}")
     print(f"  Architektur   : {cpu['architecture']} ({cpu['bits']} Bit)")
@@ -53,14 +84,16 @@ def print_human_readable(info: Dict[str, Any]) -> None:
     for idx, usage in enumerate(cpu["per_cpu_usage_percent"]):
         print(f"    Core {idx:02d}: {usage:5.1f}%")
 
-    # RAM
+
+def _print_memory(mem: Dict[str, Any]) -> None:
     print("\n[RAM]")
     print(f"  Gesamt        : {bytes_to_gb(mem['total_bytes'])} GB")
     print(f"  Benutzt       : {bytes_to_gb(mem['used_bytes'])} GB")
     print(f"  Verfügbar     : {bytes_to_gb(mem['available_bytes'])} GB")
     print(f"  Auslastung    : {mem['percent_used']} %")
 
-    # Disk
+
+def _print_disk(disk: Dict[str, Any]) -> None:
     print("\n[Storage]")
     print(f"  Mount-Point   : {disk['mount_point']}")
     print(f"  Gesamt        : {bytes_to_gb(disk['total_bytes'])} GB")
@@ -68,56 +101,52 @@ def print_human_readable(info: Dict[str, Any]) -> None:
     print(f"  Frei          : {bytes_to_gb(disk['free_bytes'])} GB")
     print(f"  Auslastung    : {disk['percent_used']} %")
 
-    # Network
+
+def _print_network(net: list) -> None:
     print("\n[Netzwerk-Interfaces]")
     if not net:
         print("  Keine Interfaces gefunden.")
-    else:
-        for iface in net:
-            print(f"  Interface     : {iface['name']}")
-            print(f"    MAC         : {iface['mac']}")
-            print(f"    IPv4        : {iface['ipv4']}")
+        return
+    for iface in net:
+        print(f"  Interface     : {iface['name']}")
+        print(f"    MAC         : {iface['mac']}")
+        print(f"    IPv4        : {iface['ipv4']}")
 
-    # GPU
+
+def _print_gpus(gpus: list) -> None:
     print("\n[GPU(s)]")
     if not gpus:
         print("  Keine GPU-Informationen verfügbar "
               "(weder WMI noch pynvml liefern Daten).")
-    else:
-        for gpu in gpus:
-            print(f"  ID            : {gpu.get('id')}")
-            print(f"    Name        : {gpu.get('name')}")
-            vendor = gpu.get("vendor")
-            if vendor:
-                print(f"    Hersteller  : {vendor}")
-            driver = gpu.get("driver_version")
-            if driver:
-                print(f"    Treiber     : {driver}")
+        return
+    for gpu in gpus:
+        print(f"  ID            : {gpu.get('id')}")
+        print(f"    Name        : {gpu.get('name')}")
+        vendor = gpu.get("vendor")
+        if vendor:
+            print(f"    Hersteller  : {vendor}")
+        driver = gpu.get("driver_version")
+        if driver:
+            print(f"    Treiber     : {driver}")
 
-            total_mb = gpu.get("memory_total_mb")
-            used_mb = gpu.get("memory_used_mb")
-            if total_mb is not None:
-                if used_mb is not None:
-                    print(f"    VRAM        : {used_mb} / {total_mb} MB")
-                else:
-                    print(f"    VRAM        : {total_mb} MB")
+        total_mb = gpu.get("memory_total_mb")
+        used_mb = gpu.get("memory_used_mb")
+        if total_mb is not None:
+            if used_mb is not None:
+                print(f"    VRAM        : {used_mb} / {total_mb} MB")
+            else:
+                print(f"    VRAM        : {total_mb} MB")
 
-            load = gpu.get("load_percent")
-            if load is not None:
-                print(f"    Load        : {load:.1f} %")
+        load = gpu.get("load_percent")
+        if load is not None:
+            print(f"    Load        : {load:.1f} %")
 
-            temp = gpu.get("temperature_c")
-            if temp is not None:
-                print(f"    Temperatur  : {temp} °C")
+        temp = gpu.get("temperature_c")
+        if temp is not None:
+            print(f"    Temperatur  : {temp} °C")
 
-    # Netzwerkverbindungen (mit Prozess)
-    _print_network_connections(info["network_connections"])
 
-    # Persistenz (Autostart)
-    _print_persistence(info["persistence"])
-
-    # Prozesse
-    proc_info = info["processes"]
+def _print_processes(proc_info: Dict[str, Any]) -> None:
     summary = proc_info["summary"]
 
     print("\n[Prozesse]")
@@ -132,8 +161,6 @@ def print_human_readable(info: Dict[str, Any]) -> None:
             name = p["name"] or "<kein Name>"
             exe = p["exe"] or "<kein Pfad>"
             print(f"    PID {p['pid']:>5} | {name:<25} | {exe}")
-
-    print("\n" + "=" * 60)
 
 
 def _format_endpoint(ip: Any, port: Any) -> str:
@@ -271,7 +298,7 @@ def print_diff(result: Dict[str, Any]) -> None:
 
     if result["unavailable_categories"]:
         print(
-            "\n[i] Nicht in der Baseline enthalten (übersprungen): "
+            "\n[i] Nicht vergleichbar (fehlt in Baseline oder Collector-Fehler, übersprungen): "
             + ", ".join(result["unavailable_categories"])
         )
 

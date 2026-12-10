@@ -9,9 +9,12 @@ handgebaute Snapshots – die Identitätsfunktionen werden also über das Verhal
 geprüft, nicht direkt.
 """
 
+import json
+import os
+import tempfile
 import unittest
 
-from diff import compute_diff
+from diff import compute_diff, load_baseline
 
 
 # --- Hilfsfunktionen zum Bau von Snapshots/Items ---------------------------
@@ -217,6 +220,41 @@ class RobustnessTests(unittest.TestCase):
         summary = compute_diff(base, curr)["summary"]
         self.assertEqual(summary["total_added"], 2)
         self.assertEqual(summary["total_removed"], 1)
+
+
+class LoadBaselineTests(unittest.TestCase):
+    """Regression 0.7: Schema-Prüfung und BOM-Toleranz beim Laden."""
+
+    def _load(self, content: str, encoding: str = "utf-8"):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "b.json")
+            with open(path, "w", encoding=encoding) as f:
+                f.write(content)
+            return load_baseline(path)
+
+    def test_os_null_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self._load('{"os": null}')
+
+    def test_list_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self._load("[]")
+
+    def test_portscan_json_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self._load('{"host": "127.0.0.1", "open_ports": []}')
+
+    def test_invalid_json_is_value_error(self):
+        with self.assertRaises(ValueError):
+            self._load("{kaputt")
+
+    def test_bom_is_accepted(self):
+        data = self._load(json.dumps({"os": {"hostname": "H"}}), encoding="utf-8-sig")
+        self.assertEqual(data["os"]["hostname"], "H")
+
+    def test_compute_diff_tolerates_os_null_in_current(self):
+        result = compute_diff({"os": {"hostname": "H"}}, {"os": None})
+        self.assertIsNone(result["current_host"])
 
 
 if __name__ == "__main__":

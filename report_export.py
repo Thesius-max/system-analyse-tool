@@ -11,8 +11,10 @@ Inhaltslogik genau einmal vor, unabhängig vom Zielformat. Keine externe
 Abhängigkeit (HTML wird direkt erzeugt, nicht aus Markdown konvertiert).
 """
 
+import errno
 import html
 import os
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -76,6 +78,11 @@ def build_report(
     else:
         overall = SEV_INFO
 
+    # Fehlgeschlagene Collector -> Beweislage unvollständig, mindestens WARN
+    collector_errors = snapshot.get("collector_errors") or []
+    if collector_errors and _SEV_RANK[overall] < _SEV_RANK[SEV_WARN]:
+        overall = SEV_WARN
+
     sections: List[Section] = []
 
     # --- Findings (Zusammenfassung) ---
@@ -89,9 +96,23 @@ def build_report(
                 ("Verdächtige Prozesse", str(susp_proc)),
                 ("Lauschende Sockets", str(nc.get("summary", {}).get("listening_count", 0))),
                 ("Unbekannte Prozesse", str(proc.get("summary", {}).get("unknown_count", 0))),
+                ("Collector-Fehler", str(len(collector_errors))),
             ],
         )
     )
+
+    # --- Collector-Fehler (unvollständige Daten) ---
+    if collector_errors:
+        sections.append(
+            Section(
+                "Collector-Fehler",
+                SEV_WARN,
+                bullets=[
+                    f"{e.get('collector')}: {e.get('error')} – {e.get('msg')}"
+                    for e in collector_errors[:_MAX_ROWS]
+                ],
+            )
+        )
 
     # --- System ---
     sections.append(
@@ -357,7 +378,31 @@ def write_report(
         text = render_markdown(report)
         fmt = "markdown"
 
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
-
+    write_text_atomic(path, text)
     return fmt
+
+
+def write_text_atomic(path: str, text: str) -> None:
+    """
+    Schreibt Text atomar: erst in eine Temp-Datei im Zielordner, dann
+    `os.replace`. Ein Fehler hinterlässt so nie eine halbe/0-Byte-Datei, und
+    eine bestehende Datei bleibt bei Fehlschlag unverändert. Nicht
+    kodierbare Zeichen (z. B. Surrogate aus Registry-Strings) werden als
+    Backslash-Escape geschrieben statt abzubrechen. Wirft OSError (z. B.
+    fehlender Ordner, gesperrte Zieldatei) an den Aufrufer weiter.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    if not os.path.isdir(directory):
+        # sonst nennt die Fehlermeldung den internen Temp-Dateinamen
+        raise FileNotFoundError(errno.ENOENT, "Zielordner existiert nicht", directory)
+    fd, tmp = tempfile.mkstemp(prefix=".~", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise

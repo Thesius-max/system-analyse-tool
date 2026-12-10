@@ -78,6 +78,24 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(iocs["filename"], {"evil.exe"})
         self.assertEqual(iocs["md5"], set())
 
+    def test_bom_does_not_swallow_first_ioc(self):
+        # Regression 0.7: Notepad/PowerShell schreiben ein BOM; mit "utf-8"
+        # wurde daraus "﻿evil.exe" und der IOC matchte nie.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "iocs.txt")
+            with open(path, "w", encoding="utf-8-sig") as f:
+                f.write("evil.exe\n")
+            iocs = load_iocs(path)
+        self.assertEqual(iocs["filename"], {"evil.exe"})
+
+    def test_non_utf8_raises_value_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "iocs.txt")
+            with open(path, "wb") as f:
+                f.write(b"evil\xff.exe\n")
+            with self.assertRaises(ValueError):
+                load_iocs(path)
+
 
 class MatchTests(unittest.TestCase):
     def test_ip_match(self):

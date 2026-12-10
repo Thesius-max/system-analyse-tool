@@ -15,6 +15,7 @@ neue Prozess-ID. Volatile Kategorien (aktive Verbindungen) werden absichtlich
 nicht verglichen.
 """
 
+import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 Item = Dict[str, Any]
@@ -81,6 +82,27 @@ CATEGORY_SPECS: list[tuple[str, str, Callable, KeyFunc]] = [
 ]
 
 
+# Kategorie -> Snapshot-Schlüssel des liefernden Collectors. Ist dieser in
+# Baseline oder aktuellem Lauf fehlgeschlagen (`collector_errors`), ist die
+# Kategorie nicht vergleichbar (sonst erschiene der leere Fallback als
+# "alles entfernt" bzw. "alles neu").
+CATEGORY_SOURCE: Dict[str, str] = {
+    "listening": "network_connections",
+    "registry_run": "persistence",
+    "startup_folders": "persistence",
+    "scheduled_tasks": "persistence",
+    "services": "persistence",
+    "processes": "processes",
+}
+
+
+def _failed_collectors(snap: Dict[str, Any]) -> set:
+    errs = snap.get("collector_errors")
+    if not isinstance(errs, list):
+        return set()
+    return {e.get("collector") for e in errs if isinstance(e, dict)}
+
+
 def _index(items: List[Item], key_func: KeyFunc) -> Dict[Tuple, Item]:
     """Baut identity -> item (dedupliziert mehrfach laufende gleiche Prozesse)."""
     out: Dict[Tuple, Item] = {}
@@ -100,6 +122,28 @@ def _diff_lists(baseline_items: List[Item], current_items: List[Item], key_func:
     return {"added": added, "removed": removed}
 
 
+def load_baseline(path: str) -> Dict[str, Any]:
+    """
+    Lädt und validiert eine Baseline (JSON eines früheren Laufs).
+
+    BOM-tolerant (utf-8-sig). Wirft OSError (Datei nicht lesbar) bzw.
+    ValueError (kein UTF-8, kein JSON, kein System-Snapshot – z. B. eine
+    Portscan-JSON oder `{"os": null}`).
+    """
+    with open(path, "r", encoding="utf-8-sig") as f:
+        data = json.load(f)
+    if not isinstance(data, dict) or not isinstance(data.get("os"), dict):
+        raise ValueError(
+            "kein System-Snapshot (Objekt mit 'os'-Abschnitt erwartet) – evtl. eine Portscan-JSON?"
+        )
+    return data
+
+
+def _hostname(snap: Dict[str, Any]) -> Any:
+    os_info = snap.get("os")
+    return os_info.get("hostname") if isinstance(os_info, dict) else None
+
+
 def compute_diff(baseline: Dict[str, Any], current: Dict[str, Any]) -> Dict[str, Any]:
     """
     Vergleicht zwei System-Snapshots.
@@ -115,7 +159,7 @@ def compute_diff(baseline: Dict[str, Any], current: Dict[str, Any]) -> Dict[str,
                      "added": [item, ...], "removed": [item, ...]},
             ...
         },
-        "unavailable_categories": [str, ...],   # nicht in der Baseline enthalten
+        "unavailable_categories": [str, ...],   # nicht in der Baseline / Collector-Fehler
         "summary": {"total_added": int, "total_removed": int},
     }
     """
@@ -134,13 +178,16 @@ def compute_diff(baseline: Dict[str, Any], current: Dict[str, Any]) -> Dict[str,
     total_added = 0
     total_removed = 0
 
+    failed = _failed_collectors(baseline) | _failed_collectors(current)
+
     for cid, label, getter, key_func in CATEGORY_SPECS:
         base_list = getter(baseline)
         curr_list = getter(current)
 
-        if base_list is None:
-            # Kategorie in der (älteren) Baseline nicht vorhanden -> nicht als
-            # "alles neu" werten, sondern als nicht vergleichbar markieren.
+        if base_list is None or CATEGORY_SOURCE.get(cid) in failed:
+            # Kategorie in der (älteren) Baseline nicht vorhanden oder ihr
+            # Collector ist fehlgeschlagen -> nicht als "alles neu/entfernt"
+            # werten, sondern als nicht vergleichbar markieren.
             categories[cid] = {"label": label, "unavailable": True, "added": [], "removed": []}
             unavailable.append(label)
             continue
@@ -155,8 +202,8 @@ def compute_diff(baseline: Dict[str, Any], current: Dict[str, Any]) -> Dict[str,
     return {
         "valid": True,
         "error": None,
-        "baseline_host": baseline.get("os", {}).get("hostname"),
-        "current_host": current.get("os", {}).get("hostname"),
+        "baseline_host": _hostname(baseline),
+        "current_host": _hostname(current),
         "categories": categories,
         "unavailable_categories": unavailable,
         "summary": {"total_added": total_added, "total_removed": total_removed},

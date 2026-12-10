@@ -28,6 +28,8 @@ def _get_gpu_info_windows_via_wmi() -> list[dict[str, Any]]:
                 "-NoProfile",
                 "-Command",
                 (
+                    # UTF-8 ohne BOM erzwingen (Konsolen-Codepage != Python-Default)
+                    "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
                     "Get-CimInstance Win32_VideoController | "
                     "Select-Object Name,AdapterRAM,DriverVersion,PNPDeviceID | "
                     "ConvertTo-Json"
@@ -35,12 +37,15 @@ def _get_gpu_info_windows_via_wmi() -> list[dict[str, Any]]:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
+            timeout=15,
         )
     except Exception:
         return []
 
-    output = completed.stdout.strip()
+    output = (completed.stdout or "").strip().lstrip("\ufeff")
     if not output:
         return []
 

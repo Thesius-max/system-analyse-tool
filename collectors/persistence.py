@@ -136,6 +136,9 @@ def _collect_startup_folders(errors: List[Dict[str, Any]]) -> List[Dict[str, Any
 def _collect_scheduled_tasks(errors: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Liest geplante Aufgaben via PowerShell (Get-ScheduledTask) als JSON."""
     ps_command = (
+        # UTF-8 ohne BOM erzwingen: Konsolen-Codepage (cp850) != Python-Default
+        # (cp1252) -> sonst Dekodierfehler bei Umlauten in Task-Namen.
+        "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
         "$ErrorActionPreference='SilentlyContinue'; "
         "Get-ScheduledTask | ForEach-Object { "
         "$a = $_.Actions | Where-Object { $_.Execute } | Select-Object -First 1; "
@@ -150,6 +153,8 @@ def _collect_scheduled_tasks(errors: List[Dict[str, Any]]) -> List[Dict[str, Any
             ["powershell", "-NoProfile", "-Command", ps_command],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
             timeout=30,
         )
@@ -157,7 +162,7 @@ def _collect_scheduled_tasks(errors: List[Dict[str, Any]]) -> List[Dict[str, Any
         errors.append({"source": "scheduled_tasks", "error": type(e).__name__, "msg": str(e)})
         return []
 
-    output = completed.stdout.strip()
+    output = (completed.stdout or "").strip().lstrip("\ufeff")
     if not output:
         return []
 
