@@ -10,6 +10,7 @@ import hashlib
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from ioc import _classify, load_iocs, match_iocs
 
@@ -94,9 +95,18 @@ class MatchTests(unittest.TestCase):
         self.assertEqual([m["type"] for m in result["matches"]], ["filename"])
 
     def test_no_hash_iocs_means_no_hashing(self):
-        snap = snapshot(processes=[proc("a.exe", r"C:\does\not\exist.exe")])
-        iocs = {"sha256": set(), "md5": set(), "ip": set(), "filename": set()}
-        result = match_iocs(snap, iocs)
+        # Echte, existierende Datei: ohne Hash-IOCs darf trotzdem nicht gehasht
+        # werden (vorher wurde ein nicht existierender Pfad geprüft – der Test
+        # bewies damit nichts).
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.exe")
+            with open(path, "wb") as f:
+                f.write(b"content")
+            snap = snapshot(processes=[proc("a.exe", path)])
+            iocs = {"sha256": set(), "md5": set(), "ip": set(), "filename": set()}
+            with mock.patch("ioc._hash_file") as hash_file:
+                result = match_iocs(snap, iocs)
+            hash_file.assert_not_called()
         self.assertEqual(result["summary"]["files_hashed"], 0)
         self.assertEqual(result["summary"]["total_matches"], 0)
 

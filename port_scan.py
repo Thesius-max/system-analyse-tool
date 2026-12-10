@@ -65,9 +65,11 @@ def _parse_port_spec(spec: str) -> List[int]:
             if start > end:
                 start, end = end, start
 
-            for p in range(start, end + 1):
-                if 1 <= p <= 65535:
-                    ports.add(p)
+            # Vor der Schleife clampen, sonst iteriert z. B. "1-999999999" ewig
+            start = max(start, 1)
+            end = min(end, 65535)
+
+            ports.update(range(start, end + 1))
 
         # Einzelport
         else:

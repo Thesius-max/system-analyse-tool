@@ -5,6 +5,13 @@ venv/
 *.json.bak
 report*.json
 
+# Ausgabedateien (enthalten Hostnamen, Cmdlines, Pfade)
+baseline*.json
+report*.md
+report*.html
+iocs.txt
+out/
+
 # USB-/Embedded-Build-Artefakte
 /dist/
 /.build/

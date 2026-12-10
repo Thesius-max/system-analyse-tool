@@ -21,6 +21,7 @@
 
 import argparse
 import json
+import sys
 from typing import Any
 
 from collectors import collect_system_info
@@ -40,6 +41,12 @@ def _write_json(data: Any, path: str) -> None:
 
 def main() -> None:
     """CLI-Einstiegspunkt: Ausgabe + optionaler JSON-Export."""
+    # Fremdstrings (Registry, Cmdlines) dürfen bei umgeleiteter Ausgabe bzw.
+    # nicht-UTF-8-Konsole nie einen UnicodeEncodeError auslösen.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+
     parser = argparse.ArgumentParser(
         description="Einfaches System-Analyse-Tool (CPU, RAM, Disk, Netzwerk, GPU)."
     )

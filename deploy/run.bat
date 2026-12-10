@@ -44,9 +44,9 @@ echo.
 
 if exist "%ROOT%iocs.txt" (
     echo [i] IOC-Liste gefunden: iocs.txt
-    "%PY%" "%APP%" --ioc "%ROOT%iocs.txt" --report "%HTML%" --json "%JSON%"
+    "%PY%" -s -B "%APP%" --ioc "%ROOT%iocs.txt" --report "%HTML%" --json "%JSON%"
 ) else (
-    "%PY%" "%APP%" --report "%HTML%" --json "%JSON%"
+    "%PY%" -s -B "%APP%" --report "%HTML%" --json "%JSON%"
 )
 
 echo.
