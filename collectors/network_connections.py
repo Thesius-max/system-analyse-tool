@@ -45,6 +45,21 @@ def _addr_parts(addr: Any) -> tuple[str | None, int | None]:
     return addr.ip, addr.port
 
 
+def _is_listening(c: Dict[str, Any]) -> bool:
+    """
+    TCP: Status LISTEN. UDP kennt keinen Verbindungsstatus (psutil: NONE) –
+    ein UDP-Socket ohne Gegenstelle ist ein Listener (z. B. DNS, mDNS, aber
+    auch UDP-Backdoors), sonst blieben UDP-Listener unsichtbar.
+    """
+    if c["status"] == psutil.CONN_LISTEN:
+        return True
+    return (
+        c["proto"].startswith("UDP")
+        and c["status"] == psutil.CONN_NONE
+        and c["remote_address"] is None
+    )
+
+
 def _build_pid_index() -> Dict[int, Dict[str, Any]]:
     """
     Einmalige PID -> Prozess-Zuordnung.
@@ -74,11 +89,11 @@ def get_network_connections() -> Dict[str, Any]:
         "all":         [ {pid, process, exe, username, proto, family,
                           local_address, local_port, remote_address,
                           remote_port, status}, ... ],
-        "listening":   [ ... Teilmenge mit Status LISTEN ... ],
+        "listening":   [ ... TCP mit Status LISTEN + UDP ohne Gegenstelle ... ],
         "established": [ ... Teilmenge mit Status ESTABLISHED ... ],
         "summary":     { total, listening_count, established_count,
                          without_process },
-        "errors":      [ {error, msg}, ... ],
+        "errors":      [ {source, error, msg, category, total}, ... ],
     }
     """
     try:
@@ -96,9 +111,13 @@ def get_network_connections() -> Dict[str, Any]:
             },
             "errors": [
                 {
+                    "source": "net_connections",
                     "error": "AccessDenied",
                     "msg": "Verbindungen konnten nicht gelesen werden "
                            "(erhöhte Rechte nötig).",
+                    # Diff: Lauschende Sockets nicht vergleichbar
+                    "category": "listening",
+                    "total": True,
                 }
             ],
         }
@@ -132,7 +151,7 @@ def get_network_connections() -> Dict[str, Any]:
             }
         )
 
-    listening = [c for c in connections if c["status"] == psutil.CONN_LISTEN]
+    listening = [c for c in connections if _is_listening(c)]
     established = [c for c in connections if c["status"] == psutil.CONN_ESTABLISHED]
 
     listening.sort(key=lambda c: (c["local_port"] or 0))

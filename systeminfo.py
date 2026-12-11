@@ -28,7 +28,13 @@ from collectors import collect_system_info
 from diff import compute_diff, load_baseline
 from ioc import load_iocs, match_iocs
 from port_scan import scan_ports
-from report import print_diff, print_human_readable, print_ioc_matches, print_port_scan
+from report import (
+    print_diff,
+    print_human_readable,
+    print_ioc_load_warnings,
+    print_ioc_matches,
+    print_port_scan,
+)
 from report_export import write_report, write_text_atomic
 
 
@@ -133,6 +139,7 @@ def main() -> None:
     if args.ioc:
         try:
             iocs = load_iocs(args.ioc)
+            print_ioc_load_warnings(iocs)
         except (OSError, ValueError) as e:
             print(f"[!] IOC-Datei konnte nicht gelesen werden, IOC-Abgleich entfällt: {e}\n")
 

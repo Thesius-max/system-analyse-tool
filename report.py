@@ -5,7 +5,7 @@ Einzige Stelle für formatierte Terminal-Ausgabe. Die Collector-Module und
 port_scan liefern nur Daten-Dicts; hier werden sie menschenlesbar gerendert.
 """
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 
 def bytes_to_gb(value: int) -> float:
@@ -28,10 +28,9 @@ def print_human_readable(info: Dict[str, Any]) -> None:
     print("=" * 60)
 
     if failed:
-        print(
-            f"\n[!] Unvollständige Daten: {len(failed)} Collector(s) fehlgeschlagen "
-            f"({', '.join(sorted(failed))})"
-        )
+        print(f"\n[!] Unvollständige Daten – Collector-Fehler in {len(failed)} Quelle(n):")
+        for name in sorted(failed):
+            print(f"    {name}: {failed[name].get('error')}: {failed[name].get('msg')}")
 
     sections = [
         ("os", "System", _print_os),
@@ -146,21 +145,37 @@ def _print_gpus(gpus: list) -> None:
             print(f"    Temperatur  : {temp} °C")
 
 
+def _flag(item: Dict[str, Any]) -> str:
+    """Markierung: [!] = verdächtig (high), [?] = auffällig (low)."""
+    level = item.get("suspicion_level")
+    if level == "high" or (level is None and item.get("suspicious")):
+        return "  [!]"
+    if level == "low":
+        return "  [?]"
+    return ""
+
+
+def _reason(item: Dict[str, Any]) -> str:
+    reason = item.get("suspicious_reason")
+    return f" ({reason})" if reason else ""
+
+
 def _print_processes(proc_info: Dict[str, Any]) -> None:
     summary = proc_info["summary"]
 
     print("\n[Prozesse]")
     print(f"  Gesamtanzahl  : {summary['total_processes']}")
     print(f"  Verdächtig    : {summary['suspicious_count']}")
+    if summary.get("low_suspicion_count"):
+        print(f"  Auffällig     : {summary['low_suspicion_count']} (niedrige Stufe, z. B. ProgramData/AppData)")
     print(f"  Unbekannt     : {summary['unknown_count']} (Pfad nicht lesbar, z.B. AccessDenied)")
-    print(f"  Fehler beim Auslesen: {summary['errors']}")
 
     if summary["suspicious_count"] > 0:
         print("\n  Verdächtige Prozesse (Top 10):")
         for p in proc_info["suspicious"][:10]:
             name = p["name"] or "<kein Name>"
             exe = p["exe"] or "<kein Pfad>"
-            print(f"    PID {p['pid']:>5} | {name:<25} | {exe}")
+            print(f"    PID {p['pid']:>5} | {name:<25} | {exe}{_reason(p)}")
 
 
 def _format_endpoint(ip: Any, port: Any) -> str:
@@ -194,6 +209,23 @@ def _print_network_connections(conns: Dict[str, Any]) -> None:
             print(f"    {c['proto']:<5} {local:<24} PID {str(pid):>6}  {proc}")
 
 
+def _fmt_task_actions(t: Dict[str, Any]) -> List[str]:
+    """Aktionen eines Tasks als Anzeigezeilen (Exec: Programm + Argumente, COM: CLSID)."""
+    actions = t.get("actions")
+    if not isinstance(actions, list):
+        return [t.get("execute") or "<keine Aktion>"]
+    lines = []
+    for a in actions:
+        if a.get("type") == "exec":
+            args = f" {a['arguments']}" if a.get("arguments") else ""
+            lines.append(f"{a.get('execute')}{args}")
+        elif a.get("type") == "com":
+            lines.append(f"COM-Handler {a.get('class_id')}")
+        else:
+            lines.append("<unbekannte Aktion>")
+    return lines or ["<keine Aktion>"]
+
+
 def _print_persistence(p: Dict[str, Any]) -> None:
     """Gibt die Autostart-Persistenz aus (Fokus: nicht-MS-Aufgaben + Verdacht)."""
     print("\n[Persistenz / Autostart]")
@@ -203,44 +235,71 @@ def _print_persistence(p: Dict[str, Any]) -> None:
         return
 
     summary = p["summary"]
-    print(f"  Registry-Run  : {summary['registry_run_count']}")
+    print(f"  Registry      : {summary['registry_run_count']}")
     print(f"  Autostart-Ord.: {summary['startup_items_count']}")
     print(f"  Geplante Tasks: {summary['scheduled_tasks_count']}")
     print(f"  Auto-Dienste  : {summary['autostart_services_count']}")
-    print(f"  Verdächtig    : {summary['suspicious_count']} (Pfad in temp/tmp/downloads)")
+    print(f"  Treiber       : {summary.get('drivers_count', 0)}")
+    print(f"  Verdächtig    : {summary['suspicious_count']} [!] (z. B. Pfad in Temp/Downloads)")
+    if summary.get("low_suspicion_count"):
+        print(f"  Auffällig     : {summary['low_suspicion_count']} [?] (niedrige Stufe, nur Hinweis)")
 
-    # Registry-Run-Einträge sind wenige und sehr aussagekräftig -> alle zeigen
+    # Registry-Einträge sind wenige und sehr aussagekräftig -> alle zeigen
     if p["registry_run"]:
-        print("\n  Registry-Run-Einträge:")
+        print("\n  Registry-Autostart:")
         for e in p["registry_run"]:
-            flag = "  [!]" if e["suspicious"] else ""
-            print(f"    {e['hive']}\\...\\{e['name']}{flag}")
+            who = f" [{e['user']}]" if e.get("user") else ""
+            print(f"    {e['hive']}{who} {e.get('kind', 'run')}: {e['name']}{_flag(e)}{_reason(e)}")
             print(f"        -> {e['command']}")
 
     if p["startup_folders"]:
         print("\n  Autostart-Ordner:")
         for e in p["startup_folders"]:
-            flag = "  [!]" if e["suspicious"] else ""
-            print(f"    ({e['scope']}) {e['entry']}{flag}")
+            who = e.get("user") or e["scope"]
+            print(f"    ({who}) {e['entry']}{_flag(e)}{_reason(e)}")
+            if e.get("target"):
+                args = f" {e['arguments']}" if e.get("arguments") else ""
+                print(f"        -> {e['target']}{args}")
 
-    # Geplante Aufgaben: nur die nicht von Microsoft mitgelieferten zeigen
-    custom_tasks = [t for t in p["scheduled_tasks"] if not t["is_microsoft"]]
-    if custom_tasks:
-        print(f"\n  Geplante Aufgaben (nicht-Microsoft, {len(custom_tasks)}):")
-        for t in custom_tasks[:15]:
-            flag = "  [!]" if t["suspicious"] else ""
-            exe = t["execute"] or "<keine Aktion>"
-            print(f"    {t['path']}{t['name']}{flag}")
-            print(f"        -> {exe}")
+    # Geplante Aufgaben: nicht von Microsoft mitgelieferte – Microsoft-Pfad
+    # nur, wenn verdächtig (Angreifer tarnen Tasks gern unter \Microsoft\)
+    shown_tasks = [t for t in p["scheduled_tasks"] if not t["is_microsoft"] or t.get("suspicious")]
+    if shown_tasks:
+        print(f"\n  Geplante Aufgaben (nicht-Microsoft oder verdächtig, {len(shown_tasks)}):")
+        for t in shown_tasks[:15]:
+            print(f"    {t['path']}{t['name']}{_flag(t)}{_reason(t)}")
+            for line in _fmt_task_actions(t):
+                print(f"        -> {line}")
+        if len(shown_tasks) > 15:
+            print(f"    … und {len(shown_tasks) - 15} weitere (siehe JSON)")
 
     suspicious_services = [s for s in p["services"] if s["suspicious"]]
     if suspicious_services:
         print(f"\n  Verdächtige Auto-Dienste ({len(suspicious_services)}):")
         for s in suspicious_services:
-            print(f"    {s['name']} -> {s['binpath']}")
+            print(f"    {s['name']} -> {s['binpath']}{_reason(s)}")
 
-    for err in p["errors"]:
-        print(f"  ! {err['source']}: {err['error']}")
+    suspicious_drivers = [d for d in p.get("drivers", []) if d.get("suspicious")]
+    if suspicious_drivers:
+        print(f"\n  Verdächtige Treiber ({len(suspicious_drivers)}):")
+        for d in suspicious_drivers:
+            print(f"    {d['name']} ({d.get('start')}) -> {d.get('image_path')}{_reason(d)}")
+
+    _print_collector_issues(p["errors"])
+
+
+def _print_collector_issues(errors: List[Dict[str, Any]]) -> None:
+    """Fehler eines Collectors: total = Liste fehlt, sonst nur einzelne Quellen."""
+    total = [e for e in errors if e.get("total")]
+    partial = [e for e in errors if not e.get("total")]
+    for e in total:
+        print(f"  ! Fehlgeschlagen – {e.get('source')}: {e.get('error')} {e.get('msg') or ''}".rstrip())
+    if partial:
+        print(f"  ! Unvollständig – {len(partial)} Quelle(n) nicht lesbar (ohne Admin üblich):")
+        for e in partial[:5]:
+            print(f"      {e.get('source')}: {e.get('error')}")
+        if len(partial) > 5:
+            print(f"      … und {len(partial) - 5} weitere (siehe JSON)")
 
 
 def _fmt_diff_listening(c: Dict[str, Any]) -> str:
@@ -251,19 +310,25 @@ def _fmt_diff_listening(c: Dict[str, Any]) -> str:
 
 
 def _fmt_diff_registry(e: Dict[str, Any]) -> str:
-    return f"{e.get('hive')}\\...\\{e.get('name')} -> {e.get('command')}"
+    who = f" [{e['user']}]" if e.get("user") else ""
+    return f"{e.get('hive')}{who}\\...\\{e.get('name')} -> {e.get('command')}"
 
 
 def _fmt_diff_startup(e: Dict[str, Any]) -> str:
-    return f"({e.get('scope')}) {e.get('entry')}"
+    target = f" -> {e['target']}" if e.get("target") else ""
+    return f"({e.get('user') or e.get('scope')}) {e.get('entry')}{target}"
 
 
 def _fmt_diff_task(t: Dict[str, Any]) -> str:
-    return f"{t.get('path')}{t.get('name')} -> {t.get('execute')}"
+    return f"{t.get('path')}{t.get('name')} [{t.get('state')}] -> {' ; '.join(_fmt_task_actions(t))}"
 
 
 def _fmt_diff_service(s: Dict[str, Any]) -> str:
-    return f"{s.get('name')} -> {s.get('binpath')}"
+    return f"{s.get('name')} -> {s.get('binpath')} ({s.get('username')})"
+
+
+def _fmt_diff_driver(d: Dict[str, Any]) -> str:
+    return f"{d.get('name')} ({d.get('start')}) -> {d.get('image_path')}"
 
 
 def _fmt_diff_process(p: Dict[str, Any]) -> str:
@@ -276,6 +341,7 @@ _DIFF_FORMATTERS = {
     "startup_folders": _fmt_diff_startup,
     "scheduled_tasks": _fmt_diff_task,
     "services": _fmt_diff_service,
+    "drivers": _fmt_diff_driver,
     "processes": _fmt_diff_process,
 }
 
@@ -296,18 +362,32 @@ def print_diff(result: Dict[str, Any]) -> None:
             f"aktuellen Host '{result['current_host']}' ab – Vergleich evtl. nicht sinnvoll."
         )
 
-    if result["unavailable_categories"]:
-        print(
-            "\n[i] Nicht vergleichbar (fehlt in Baseline oder Collector-Fehler, übersprungen): "
-            + ", ".join(result["unavailable_categories"])
-        )
+    for w in result.get("warnings", []):
+        print(f"\n[!] {w}")
+
+    categories = result["categories"]
+    unavailable = [c for c in categories.values() if c.get("unavailable")]
+    if unavailable:
+        print("\n[i] Nicht vergleichbar (übersprungen):")
+        for c in unavailable:
+            print(f"    {c['label']}: {c.get('reason') or 'fehlt in der Baseline'}")
+
+    incomplete = [c for c in categories.values() if c.get("incomplete")]
+    if incomplete:
+        print("\n[i] Unvollständig verglichen (einzelne Quellen unlesbar – Einträge können fehlen):")
+        for c in incomplete:
+            notes = c.get("notes", [])
+            more = f" (+{len(notes) - 2} weitere)" if len(notes) > 2 else ""
+            print(f"    {c['label']}: {'; '.join(notes[:2])}{more}")
 
     summary = result["summary"]
     print(f"\nNeu: {summary['total_added']}   Verschwunden: {summary['total_removed']}\n")
 
-    for cid, cat in result["categories"].items():
+    for cid, cat in categories.items():
         added = cat["added"]
         removed = cat["removed"]
+        if cat.get("skipped"):
+            print(f"[{cat['label']}]  {cat['skipped']} unlesbare(r) Eintrag/Einträge übersprungen")
         if not added and not removed:
             continue
 
@@ -330,8 +410,22 @@ def _fmt_ioc_match(m: Dict[str, Any]) -> str:
             f"[ip] {m['ioc']}  Verbindung: {d.get('process') or '?'} "
             f"PID {d.get('pid')} -> {d.get('remote')} ({d.get('proto')})"
         )
-    target = d.get("exe") or d.get("execute")
-    return f"[{m['type']}] {m['ioc']}  {m['where']}: {d.get('name')} ({target})"
+    target = d.get("exe") or d.get("execute_resolved") or d.get("execute") or "<kein Pfad, Treffer über Prozessname>"
+    pid = f" PID {d['pid']}" if d.get("pid") is not None else ""
+    return f"[{m['type']}] {m['ioc']}  {m['where']}: {d.get('name')}{pid} ({target})"
+
+
+def print_ioc_load_warnings(iocs: Dict[str, Any]) -> None:
+    """Meldet IOC-Zeilen, die load_iocs() nicht zuordnen konnte."""
+    unrecognized = iocs.get("unrecognized") or []
+    if not unrecognized:
+        return
+    print(f"[!] {len(unrecognized)} IOC-Zeile(n) nicht erkannt und ignoriert:")
+    for u in unrecognized[:10]:
+        print(f"    Zeile {u.get('line')}: {u.get('token')}  – {u.get('reason')}")
+    if len(unrecognized) > 10:
+        print(f"    … und {len(unrecognized) - 10} weitere")
+    print()
 
 
 def print_ioc_matches(result: Dict[str, Any]) -> None:
@@ -344,7 +438,18 @@ def print_ioc_matches(result: Dict[str, Any]) -> None:
         f"  IOCs geladen   : sha256={counts['sha256']} md5={counts['md5']} "
         f"ip={counts['ip']} filename={counts['filename']}"
     )
+    if result.get("unrecognized"):
+        print(f"  Nicht erkannt  : {len(result['unrecognized'])} Zeile(n) ignoriert")
     print(f"  Dateien gehasht: {summary['files_hashed']}   Hash-Fehler: {summary['hash_errors']}")
+    skipped = {
+        "Netzwerkpfad": summary.get("skipped_remote", 0),
+        "%VAR% unaufgelöst": summary.get("skipped_unresolved", 0),
+        "relativ": summary.get("skipped_relative", 0),
+        "nicht gefunden": summary.get("skipped_not_found", 0),
+    }
+    if any(skipped.values()):
+        parts = ", ".join(f"{k}={v}" for k, v in skipped.items() if v)
+        print(f"  Nicht gehasht  : {parts}")
     print(f"  Treffer        : {summary['total_matches']}")
 
     if result["matches"]:

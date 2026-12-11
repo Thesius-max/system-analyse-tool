@@ -37,6 +37,7 @@ def make_snapshot(
             "startup_folders": startup or [],
             "scheduled_tasks": tasks or [],
             "services": services or [],
+            "drivers": [],
         },
         "processes": {"all": processes or []},
     }
@@ -187,14 +188,18 @@ class RobustnessTests(unittest.TestCase):
         self.assertEqual(result["categories"]["listening"]["added"], [])
         self.assertEqual(result["summary"]["total_added"], 0)
         self.assertIn("Lauschende Sockets", result["unavailable_categories"])
-        self.assertIn("Registry-Run", result["unavailable_categories"])
+        self.assertIn("Registry-Autostart", result["unavailable_categories"])
 
-    def test_current_missing_section_counts_baseline_items_as_removed(self):
+    def test_current_missing_section_is_unavailable_not_all_removed(self):
+        # Phase 1.6 (bewusste Verhaltensänderung): fehlt der Abschnitt im
+        # aktuellen Lauf, ist das kein Beleg für "alles verschwunden"
         base = make_snapshot(listening=[sock(135)])
         curr = make_snapshot()
         del curr["network_connections"]
         cat = compute_diff(base, curr)["categories"]["listening"]
-        self.assertEqual([c["local_port"] for c in cat["removed"]], [135])
+        self.assertTrue(cat["unavailable"])
+        self.assertEqual(cat["reason"], "fehlt im aktuellen Lauf")
+        self.assertEqual(cat["removed"], [])
 
     def test_established_connections_are_not_diffed(self):
         base = make_snapshot(listening=[sock(135)])
@@ -255,6 +260,164 @@ class LoadBaselineTests(unittest.TestCase):
     def test_compute_diff_tolerates_os_null_in_current(self):
         result = compute_diff({"os": {"hostname": "H"}}, {"os": None})
         self.assertIsNone(result["current_host"])
+
+
+def with_meta(snap, schema=2, is_admin=True):
+    snap["meta"] = {"schema": schema, "tool_version": "t", "created": "x", "is_admin": is_admin}
+    return snap
+
+
+def p_error(category, total, source="src"):
+    return {"source": source, "error": "PermissionError", "msg": "", "category": category, "total": total}
+
+
+class SchemaAndContextTests(unittest.TestCase):
+    """Phase 1.6: alte Baselines / Rechtekontext."""
+
+    def test_old_schema_marks_changed_categories_unavailable(self):
+        base = make_snapshot(listening=[sock(135)], registry=[reg("A")],
+                             services=[{"name": "S", "binpath": "C:/s.exe", "start_type": "automatic"}],
+                             processes=[proc("a.exe", "C:/a.exe")])       # ohne meta = Schema 1
+        curr = with_meta(make_snapshot(listening=[sock(135), sock(53, proto="UDP")],
+                                       registry=[reg("A", hive="HKU", key_path="S-1-5-21-1\\k")],
+                                       services=[{"name": "S", "binpath": "C:/s.exe", "start_type": "automatic"}],
+                                       processes=[proc("a.exe", "C:/a.exe")]))
+        result = compute_diff(base, curr)
+        for cid in ("listening", "registry_run", "startup_folders", "scheduled_tasks"):
+            self.assertTrue(result["categories"][cid]["unavailable"], cid)
+            self.assertIn("Tool-Version", result["categories"][cid]["reason"])
+        # unveränderte Kategorien bleiben vergleichbar
+        self.assertFalse(result["categories"]["services"]["unavailable"])
+        self.assertFalse(result["categories"]["processes"]["unavailable"])
+        self.assertEqual(result["summary"], {"total_added": 0, "total_removed": 0})
+        self.assertTrue(any("Tool-Versionen" in w for w in result["warnings"]))
+
+    def test_same_schema_compares_everything(self):
+        result = compute_diff(with_meta(make_snapshot()), with_meta(make_snapshot()))
+        self.assertEqual(result["unavailable_categories"], [])
+        self.assertEqual(result["warnings"], [])
+
+    def test_admin_mismatch_warns(self):
+        result = compute_diff(with_meta(make_snapshot(), is_admin=True),
+                              with_meta(make_snapshot(), is_admin=False))
+        self.assertTrue(any("Rechtekontext" in w for w in result["warnings"]))
+
+    def test_unknown_admin_state_does_not_warn(self):
+        result = compute_diff(with_meta(make_snapshot(), is_admin=None),
+                              with_meta(make_snapshot(), is_admin=False))
+        self.assertEqual(result["warnings"], [])
+
+
+class CollectorErrorTests(unittest.TestCase):
+    """Phase 1.6: total -> nicht vergleichbar, partiell -> unvollständig."""
+
+    def test_total_error_makes_category_unavailable(self):
+        base = make_snapshot(tasks=[task("T", "C:/t.exe")])
+        curr = make_snapshot()
+        curr["persistence"]["errors"] = [p_error("scheduled_tasks", True, "scheduled_tasks")]
+        cat = compute_diff(base, curr)["categories"]["scheduled_tasks"]
+        self.assertTrue(cat["unavailable"])
+        self.assertIn("Aufzählung fehlgeschlagen", cat["reason"])
+        self.assertEqual(cat["removed"], [])
+
+    def test_partial_error_still_compares_but_flags(self):
+        base = make_snapshot(registry=[reg("A")])
+        curr = make_snapshot(registry=[reg("A"), reg("NEW")])
+        curr["persistence"]["errors"] = [p_error("registry_run", False, "registry:HKU\\S-1-5-21-2")]
+        result = compute_diff(base, curr)
+        cat = result["categories"]["registry_run"]
+        self.assertFalse(cat["unavailable"])
+        self.assertTrue(cat["incomplete"])
+        self.assertEqual([e["name"] for e in cat["added"]], ["NEW"])
+        self.assertIn("Registry-Autostart", result["incomplete_categories"])
+
+    def test_error_for_all_categories(self):
+        curr = make_snapshot()
+        curr["persistence"]["errors"] = [p_error("all", True, "persistence")]
+        cats = compute_diff(make_snapshot(), curr)["categories"]
+        self.assertTrue(all(cats[c]["unavailable"] for c in
+                            ("registry_run", "startup_folders", "scheduled_tasks", "services", "drivers")))
+        self.assertFalse(cats["processes"]["unavailable"])
+
+    def test_network_access_denied_makes_listening_unavailable(self):
+        curr = make_snapshot()
+        curr["network_connections"]["errors"] = [p_error("listening", True, "net_connections")]
+        self.assertTrue(compute_diff(make_snapshot(listening=[sock(80)]), curr)
+                        ["categories"]["listening"]["unavailable"])
+
+    def test_errors_without_category_are_ignored(self):
+        base = make_snapshot(tasks=[task("T", "C:/t.exe")])
+        base["persistence"]["errors"] = [{"source": "scheduled_tasks", "error": "x"}]  # Altformat
+        cat = compute_diff(base, make_snapshot(tasks=[task("T", "C:/t.exe")]))["categories"]["scheduled_tasks"]
+        self.assertFalse(cat["unavailable"])
+        self.assertFalse(cat["incomplete"])
+
+
+class IdentityExtensionTests(unittest.TestCase):
+    """Phase 1.6: zusätzliche Identitätsmerkmale + unlesbare Einträge."""
+
+    def test_task_state_change_is_visible(self):
+        base = make_snapshot(tasks=[dict(task("T", "C:/t.exe"), state="Disabled")])
+        curr = make_snapshot(tasks=[dict(task("T", "C:/t.exe"), state="Ready")])
+        cat = compute_diff(base, curr)["categories"]["scheduled_tasks"]
+        self.assertEqual((len(cat["added"]), len(cat["removed"])), (1, 1))
+
+    def test_service_account_change_is_visible(self):
+        svc = {"name": "S", "binpath": "C:/s.exe", "start_type": "automatic"}
+        base = make_snapshot(services=[dict(svc, username="NT AUTHORITY\\LocalService")])
+        curr = make_snapshot(services=[dict(svc, username="LocalSystem")])
+        self.assertEqual(compute_diff(base, curr)["summary"]["total_added"], 1)
+
+    def test_additional_task_action_is_visible(self):
+        a1 = {"type": "exec", "execute": "C:/a.exe", "arguments": None, "class_id": None}
+        a2 = {"type": "exec", "execute": "C:/evil.exe", "arguments": None, "class_id": None}
+        base = make_snapshot(tasks=[dict(task("T", "C:/a.exe"), actions=[a1])])
+        curr = make_snapshot(tasks=[dict(task("T", "C:/a.exe"), actions=[a1, a2])])
+        self.assertEqual(compute_diff(base, curr)["summary"]["total_added"], 1)
+
+    def test_task_without_actions_equals_single_exec_action(self):
+        # Snapshot ohne `actions` (gleiches Schema, z. B. Fake-/Testdaten)
+        a1 = {"type": "exec", "execute": "C:/a.exe", "arguments": None, "class_id": None}
+        base = make_snapshot(tasks=[task("T", "C:/a.exe")])
+        curr = make_snapshot(tasks=[dict(task("T", "C:/a.exe"), actions=[a1])])
+        self.assertEqual(compute_diff(base, curr)["summary"], {"total_added": 0, "total_removed": 0})
+
+    def test_udp_ephemeral_port_change_is_not_a_change(self):
+        base = make_snapshot(listening=[sock(51000, proto="UDP", process="svchost.exe")])
+        curr = make_snapshot(listening=[sock(62000, proto="UDP", process="svchost.exe")])
+        self.assertEqual(compute_diff(base, curr)["summary"], {"total_added": 0, "total_removed": 0})
+
+    def test_new_process_with_udp_socket_is_visible(self):
+        base = make_snapshot(listening=[sock(51000, proto="UDP", process="svchost.exe")])
+        curr = make_snapshot(listening=[sock(51000, proto="UDP", process="svchost.exe"),
+                                        sock(55555, proto="UDP", process="beacon.exe")])
+        added = compute_diff(base, curr)["categories"]["listening"]["added"]
+        self.assertEqual([c["process"] for c in added], ["beacon.exe"])
+
+    def test_fixed_udp_and_tcp_ports_stay_exact(self):
+        base = make_snapshot(listening=[sock(53, proto="UDP"), sock(50000)])
+        curr = make_snapshot(listening=[sock(54, proto="UDP"), sock(50001)])
+        self.assertEqual(compute_diff(base, curr)["summary"], {"total_added": 2, "total_removed": 2})
+
+    def test_new_driver_is_reported(self):
+        base, curr = make_snapshot(), make_snapshot()
+        curr["persistence"]["drivers"] = [{"name": "rootkit", "image_path": "C:/Temp/r.sys", "start": "boot"}]
+        cat = compute_diff(base, curr)["categories"]["drivers"]
+        self.assertEqual([d["name"] for d in cat["added"]], ["rootkit"])
+
+    def test_baseline_without_drivers_is_unavailable_not_all_new(self):
+        base, curr = make_snapshot(), make_snapshot()
+        del base["persistence"]["drivers"]
+        curr["persistence"]["drivers"] = [{"name": "d", "image_path": "x", "start": "boot"}]
+        cat = compute_diff(base, curr)["categories"]["drivers"]
+        self.assertTrue(cat["unavailable"])
+        self.assertEqual(cat["added"], [])
+
+    def test_unreadable_items_are_counted(self):
+        base = make_snapshot(processes=[proc("a.exe", "C:/a.exe"), "kaputt", {"name": ["liste"], "exe": "x"}])
+        cat = compute_diff(base, make_snapshot(processes=[proc("a.exe", "C:/a.exe")]))["categories"]["processes"]
+        self.assertEqual(cat["skipped"], 2)
+        self.assertEqual(cat["removed"], [])
 
 
 if __name__ == "__main__":

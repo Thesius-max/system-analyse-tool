@@ -114,6 +114,31 @@ class AnalyzeProcessesTests(unittest.TestCase):
             analyze_processes()
         self.assertEqual(set(it.call_args.args[0]), {"pid", "name", "exe", "username", "cmdline"})
 
+    # --- Phase 1.8: gemeinsame Heuristik inkl. cmdline -----------------------
+
+    def _with_cmdline(self, name, exe, cmdline):
+        p = _FakeProc(500, name, exe)
+        p.info["cmdline"] = cmdline
+        return p
+
+    def test_script_host_with_downloads_argument_is_suspicious(self):
+        ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        result = self._analyze(procs=[self._with_cmdline("powershell.exe", ps,
+                                                          [ps, "-File", r"C:\Users\x\Downloads\a.ps1"])])
+        self.assertEqual([p["pid"] for p in result["suspicious"]], [500])
+        self.assertEqual(result["suspicious"][0]["suspicious_reason"], "Argument: Pfad in Downloads")
+
+    def test_opened_document_is_only_low(self):
+        np = r"C:\Windows\notepad.exe"
+        result = self._analyze(procs=[self._with_cmdline("notepad.exe", np,
+                                                          [np, r"C:\Users\x\Downloads\readme.txt"])])
+        self.assertEqual(result["suspicious"], [])
+        self.assertEqual(result["summary"]["low_suspicion_count"], 1)
+
+    def test_exe_none_gets_no_rating(self):
+        result = self._analyze(procs=[_FakeProc(100, "lsass.exe", None)])
+        self.assertIsNone(result["all"][0]["suspicion_level"])
+
 
 if __name__ == "__main__":
     unittest.main()

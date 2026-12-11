@@ -44,10 +44,20 @@ def run(conns=CONNS, procs=PROCS, net_side_effect=None):
 class NetworkConnectionsTests(unittest.TestCase):
     def test_split_into_listening_and_established(self):
         r = run()
-        self.assertEqual([c["local_port"] for c in r["listening"]], [135, 445])  # nach Port sortiert
+        # nach Port sortiert; UDP ohne Gegenstelle zählt als Listener (Phase 1.9)
+        self.assertEqual([c["local_port"] for c in r["listening"]], [135, 445, 5353])
         self.assertEqual([c["remote_address"] for c in r["established"]], ["1.2.3.4"])
-        self.assertEqual(r["summary"], {"total": 4, "listening_count": 2,
+        self.assertEqual(r["summary"], {"total": 4, "listening_count": 3,
                                         "established_count": 1, "without_process": 1})
+
+    def test_udp_with_remote_is_not_listening(self):
+        conns = [Conn(-1, socket.AF_INET, socket.SOCK_DGRAM, Addr("10.0.0.2", 5000),
+                      Addr("8.8.8.8", 53), psutil.CONN_NONE, 1234)]
+        self.assertEqual(run(conns=conns)["listening"], [])
+
+    def test_access_denied_error_is_total_for_listening(self):
+        err = run(net_side_effect=psutil.AccessDenied())["errors"][0]
+        self.assertEqual((err["category"], err["total"]), ("listening", True))
 
     def test_process_mapping_and_proto_names(self):
         by_port = {c["local_port"]: c for c in run()["all"]}

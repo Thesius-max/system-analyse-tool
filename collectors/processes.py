@@ -2,7 +2,9 @@
 Prozess-Triage.
 
 Listet laufende Prozesse und kategorisiert sie:
-- `suspicious`: exe-Pfad liegt in temp/tmp/downloads
+- `suspicious`: exe-Pfad (oder bei Skript-Hosts ein Argument) liegt in
+  temp/tmp/downloads; Stufe/Grund in `suspicion_level`/`suspicious_reason`
+  (gemeinsame Heuristik: collectors/_heuristics.py)
 - `unknown`:    exe-Pfad nicht lesbar (typisch AccessDenied bei System-Prozessen)
 
 Wichtig: `exe is None` darf NICHT als verdächtig gelten – sonst landen unter
@@ -10,65 +12,67 @@ Windows Dutzende normale System-Prozesse in der Verdachtsliste (False Positives)
 """
 
 import platform
-from pathlib import Path
 from typing import Any, Dict, List
 
 import psutil
 
+from ._heuristics import HIGH, LOW, annotate, assess, assess_command
+
 
 def _is_path_suspicious(exe: str) -> bool:
-    """Prüft, ob der Pfad aus einem typischen Malware-Ablageort stammt."""
-    exe_str = Path(exe).as_posix().lower()
+    """Prüft, ob der Pfad aus einem typischen Malware-Ablageort stammt (Stufe high)."""
+    return assess(exe)[0] == HIGH
 
-    suspicious_keywords = [
-        "/temp/",
-        "/tmp/",
-        "/downloads/",
-    ]
 
-    return any(kw in exe_str for kw in suspicious_keywords)
+def _assess_process(exe: str, cmdline: List[str] | None) -> tuple[str | None, str | None]:
+    """
+    Bewertet exe-Pfad und Argumente (cmdline ohne argv[0]).
+
+    Ein verdächtiger Pfad nur in den Argumenten zählt voll bei Skript-Hosts
+    (powershell -File ...\\Downloads\\a.ps1), sonst nur "low".
+    """
+    args = " ".join(str(a) for a in (cmdline or [])[1:]) or None
+    return assess_command(exe, args)
 
 
 def analyze_processes() -> Dict[str, Any]:
     processes: List[Dict[str, Any]] = []
     suspicious: List[Dict[str, Any]] = []
     unknown: List[Dict[str, Any]] = []
+    # Bleibt leer: process_iter(attrs) fängt AccessDenied/ZombieProcess je
+    # Attribut selbst ab (Wert None) und überspringt beendete Prozesse. Ein
+    # nicht lesbarer Pfad landet daher als exe=None in `unknown`. Schlüssel
+    # bleibt für die Snapshot-Form erhalten.
     errors: List[Dict[str, Any]] = []
 
     is_windows = platform.system() == "Windows"
 
     for proc in psutil.process_iter(["pid", "name", "exe", "username", "cmdline"]):
-        try:
-            info = proc.info
+        info = proc.info
 
-            entry: Dict[str, Any] = {
-                "pid": info.get("pid"),
-                "name": info.get("name"),
-                "exe": info.get("exe"),
-                "username": info.get("username"),
-                "cmdline": info.get("cmdline"),
-            }
+        entry: Dict[str, Any] = {
+            "pid": info.get("pid"),
+            "name": info.get("name"),
+            "exe": info.get("exe"),
+            "username": info.get("username"),
+            "cmdline": info.get("cmdline"),
+        }
+        processes.append(entry)
 
-            processes.append(entry)
+        if is_windows and entry["pid"] in (0, 4):
+            annotate(entry, (None, None))
+            continue
 
-            is_core_system = is_windows and entry["pid"] in (0, 4)
+        # Kein Pfad lesbar (typisch: AccessDenied bei System-Prozessen)
+        # -> "unbekannt", nicht "verdächtig", sonst viele False Positives
+        if entry["exe"] is None:
+            annotate(entry, (None, None))
+            unknown.append(entry)
+            continue
 
-            if not is_core_system:
-                # Kein Pfad lesbar (typisch: AccessDenied bei System-Prozessen)
-                # -> "unbekannt", nicht "verdächtig", sonst viele False Positives
-                if entry["exe"] is None:
-                    unknown.append(entry)
-                elif _is_path_suspicious(entry["exe"]):
-                    suspicious.append(entry)
-
-        except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
-            errors.append(
-                {
-                    "pid": getattr(proc, "pid", None),
-                    "error": type(e).__name__,
-                    "msg": str(e),
-                }
-            )
+        annotate(entry, _assess_process(entry["exe"], entry["cmdline"]))
+        if entry["suspicious"]:
+            suspicious.append(entry)
 
     return {
         "all": processes,
@@ -78,6 +82,7 @@ def analyze_processes() -> Dict[str, Any]:
             "total_processes": len(processes),
             "suspicious_count": len(suspicious),
             "unknown_count": len(unknown),
+            "low_suspicion_count": sum(1 for p in processes if p.get("suspicion_level") == LOW),
             "errors": len(errors),
         },
         "errors": errors,

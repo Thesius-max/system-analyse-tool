@@ -25,7 +25,11 @@ _LISTEN = {"pid": 10, "process": "web.exe", "exe": "C:\\web.exe", "username": "u
            "proto": "TCP", "family": "IPv4", "local_address": "0.0.0.0", "local_port": 80,
            "remote_address": None, "remote_port": None, "status": "LISTEN"}
 
+_NOT_SUSPICIOUS = {"suspicious": False, "suspicion_level": None, "suspicious_reason": None}
+
 FAKE = {
+    "get_meta": {"schema": 2, "tool_version": "test", "created": "2026-01-01T00:00:00+01:00",
+                 "is_admin": True},
     "get_os_info": {"hostname": "HOST", "os": "Windows", "os_release": "11",
                     "architecture": "AMD64", "os_version": "10.0"},
     "get_cpu_info": {"name": "CPU", "architecture": "X86_64", "bits": 64,
@@ -44,27 +48,43 @@ FAKE = {
         "all": [_LISTEN],
     },
     "get_persistence": {
-        "supported": True, "registry_run": [], "startup_folders": [],
+        "supported": True,
+        "registry_run": [{"hive": "HKLM", "key_path": "SOFTWARE\\...\\Run", "name": "App",
+                          "command": "C:\\app.exe", "kind": "run", "user": None, "sid": None,
+                          **_NOT_SUSPICIOUS}],
+        "startup_folders": [{"scope": "user", "user": "user", "folder": "C:\\Users\\user\\...\\Startup",
+                             "entry": "App.lnk", "path": "C:\\Users\\user\\...\\Startup\\App.lnk",
+                             "target": "C:\\app.exe", "arguments": None, **_NOT_SUSPICIOUS}],
         "scheduled_tasks": [{"name": "T", "path": "\\", "state": "Ready", "author": None,
                              "execute": "C:\\t.exe", "arguments": None,
-                             "is_microsoft": False, "suspicious": False}],
-        "services": [],
-        "summary": {"registry_run_count": 0, "startup_items_count": 0,
-                    "scheduled_tasks_count": 1, "autostart_services_count": 0,
-                    "suspicious_count": 0},
+                             "execute_resolved": "C:\\t.exe",
+                             "actions": [{"type": "exec", "execute": "C:\\t.exe", "arguments": None,
+                                          "execute_resolved": "C:\\t.exe", "class_id": None,
+                                          "data": None}],
+                             "is_microsoft": False, **_NOT_SUSPICIOUS}],
+        "services": [{"name": "Svc", "display_name": "Svc", "start_type": "automatic",
+                      "status": "running", "binpath": "C:\\svc.exe", "username": "LocalSystem",
+                      **_NOT_SUSPICIOUS}],
+        "drivers": [{"name": "drv", "display_name": None, "image_path": "\\SystemRoot\\drv.sys",
+                     "start": "system", "type": "kernel", **_NOT_SUSPICIOUS}],
+        "summary": {"registry_run_count": 1, "startup_items_count": 1,
+                    "scheduled_tasks_count": 1, "autostart_services_count": 1,
+                    "drivers_count": 1, "suspicious_count": 0, "low_suspicion_count": 0},
         "errors": [],
     },
     "get_gpu_info": [],
     "analyze_processes": {
-        "summary": {"total_processes": 1, "suspicious_count": 0, "unknown_count": 0, "errors": 0},
+        "summary": {"total_processes": 1, "suspicious_count": 0, "unknown_count": 0,
+                    "low_suspicion_count": 0, "errors": 0},
         "suspicious": [], "unknown": [], "errors": [],
         "all": [{"pid": 10, "name": "web.exe", "exe": "C:\\web.exe",
-                 "username": "user", "cmdline": ["C:\\web.exe"]}],
+                 "username": "user", "cmdline": ["C:\\web.exe"], **_NOT_SUSPICIOUS}],
     },
 }
 
 # Collector-Funktion -> Snapshot-Schlüssel
 KEY_OF = {
+    "get_meta": "meta",
     "get_os_info": "os", "get_cpu_info": "cpu", "get_memory_info": "memory",
     "get_disk_info": "disk", "get_network_info": "network",
     "get_network_connections": "network_connections", "get_persistence": "persistence",

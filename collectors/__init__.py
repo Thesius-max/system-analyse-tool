@@ -10,6 +10,7 @@ hier ablegen und in `collect_system_info()` eintragen.
 
 from typing import Any, Callable, Dict, List
 
+from .meta import get_meta
 from .os_info import get_os_info
 from .cpu import get_cpu_info
 from .memory import get_memory_info
@@ -21,6 +22,7 @@ from .gpu import get_gpu_info
 from .processes import analyze_processes
 
 __all__ = [
+    "get_meta",
     "get_os_info",
     "get_cpu_info",
     "get_memory_info",
@@ -55,6 +57,7 @@ def collect_system_info() -> Dict[str, Any]:
     # Funktionen hier (zur Laufzeit) auflösen statt in einer Modul-Liste,
     # damit sie in Tests per mock.patch("collectors.<name>") ersetzbar sind.
     snapshot: Dict[str, Any] = {
+        "meta": safe("meta", get_meta, {}),
         "os": safe("os", get_os_info, {}),
         "cpu": safe("cpu", get_cpu_info, {}),
         "memory": safe("memory", get_memory_info, {}),

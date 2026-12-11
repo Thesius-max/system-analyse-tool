@@ -133,6 +133,18 @@ class InputFileTests(unittest.TestCase):
         # Warnung kommt vor der Sammlung/Ausgabe
         self.assertLess(out.index("IOC-Abgleich entfällt"), out.index("SYSTEM-INFORMATIONEN"))
 
+    def test_unrecognized_ioc_lines_are_reported_up_front(self):
+        # Phase 1.3: Warnung mit Zeilennummer vor der Sammlung, Abgleich läuft
+        with tempfile.TemporaryDirectory() as d:
+            iocs = os.path.join(d, "iocs.txt")
+            with open(iocs, "w", encoding="utf-8") as f:
+                f.write("web.exe\nC:\\Tools\\evil.exe\n")
+            out, _ = run_main("--ioc", iocs)
+        self.assertIn("1 IOC-Zeile(n) nicht erkannt", out)
+        self.assertIn("Zeile 2: C:\\Tools\\evil.exe", out)
+        self.assertLess(out.index("nicht erkannt"), out.index("SYSTEM-INFORMATIONEN"))
+        self.assertIn("[!] [filename] web.exe", out)
+
 
 SCAN_RESULT = {
     "host": "127.0.0.1", "resolved_ip": "127.0.0.1", "ports_requested": [22, 80],

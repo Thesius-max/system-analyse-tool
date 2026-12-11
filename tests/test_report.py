@@ -34,11 +34,44 @@ class HumanReadableTests(unittest.TestCase):
     def test_suspicious_persistence_is_flagged(self):
         snap = collect()
         snap["persistence"]["registry_run"] = [
-            {"hive": "HKCU", "key_path": "x", "name": "Bad", "command": r"C:\Temp\e.exe", "suspicious": True}
+            {"hive": "HKU", "key_path": "x", "name": "Bad", "command": r"C:\Temp\e.exe",
+             "kind": "run", "user": "bob", "sid": "S-1-5-21-1",
+             "suspicious": True, "suspicion_level": "high", "suspicious_reason": "Pfad in Temp-Ordner"}
         ]
         out = render(print_human_readable, snap)
-        self.assertIn("HKCU\\...\\Bad  [!]", out)
+        self.assertIn("HKU [bob] run: Bad  [!] (Pfad in Temp-Ordner)", out)
         self.assertIn(r"-> C:\Temp\e.exe", out)
+
+    def test_low_level_is_marked_differently(self):
+        snap = collect()
+        snap["persistence"]["registry_run"] = [
+            {"hive": "HKLM", "key_path": "x", "name": "App", "command": r"C:\ProgramData\a.exe",
+             "kind": "run", "user": None, "sid": None,
+             "suspicious": False, "suspicion_level": "low", "suspicious_reason": "Pfad in ProgramData"}
+        ]
+        out = render(print_human_readable, snap)
+        self.assertIn("App  [?] (Pfad in ProgramData)", out)
+
+    def test_suspicious_microsoft_task_is_shown(self):
+        snap = collect()
+        snap["persistence"]["scheduled_tasks"] = [{
+            "name": "Fake", "path": "\\Microsoft\\Windows\\", "state": "Ready",
+            "execute": r"C:\Temp\x.exe", "arguments": None, "is_microsoft": True,
+            "actions": [{"type": "exec", "execute": r"C:\Temp\x.exe", "arguments": None}],
+            "suspicious": True, "suspicion_level": "high", "suspicious_reason": "Pfad in Temp-Ordner",
+        }]
+        out = render(print_human_readable, snap)
+        self.assertIn("\\Microsoft\\Windows\\Fake  [!]", out)
+
+    def test_partial_vs_total_errors(self):
+        snap = collect()
+        snap["persistence"]["errors"] = [
+            {"source": "scheduled_tasks", "error": "TimeoutExpired", "msg": "", "category": "scheduled_tasks", "total": True},
+            {"source": "startup:X", "error": "PermissionError", "msg": "", "category": "startup_folders", "total": False},
+        ]
+        out = render(print_human_readable, snap)
+        self.assertIn("! Fehlgeschlagen – scheduled_tasks: TimeoutExpired", out)
+        self.assertIn("! Unvollständig – 1 Quelle(n) nicht lesbar", out)
 
     def test_microsoft_tasks_are_hidden(self):
         snap = collect()
@@ -88,7 +121,7 @@ class DiffOutputTests(unittest.TestCase):
         del base["persistence"]
         out = render(print_diff, compute_diff(base, collect()))
         self.assertIn("Nicht vergleichbar", out)
-        self.assertIn("Registry-Run", out)
+        self.assertIn("Registry-Autostart", out)
 
 
 class IocOutputTests(unittest.TestCase):

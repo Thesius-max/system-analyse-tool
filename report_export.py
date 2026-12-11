@@ -45,6 +45,11 @@ class Report:
     sections: List[Section]
 
 
+def _why(item: Dict[str, Any]) -> str:
+    reason = item.get("suspicious_reason")
+    return f" ({reason})" if reason else ""
+
+
 def _bytes_to_gb(value: Any) -> str:
     try:
         return f"{round(int(value) / (1024 ** 3), 2)} GB"
@@ -161,27 +166,42 @@ def build_report(
         susp_bullets: List[str] = []
         for entry in persistence.get("registry_run", []):
             if entry.get("suspicious"):
-                susp_bullets.append(f"Registry {entry.get('hive')}\\…\\{entry.get('name')} → {entry.get('command')}")
+                who = f" [{entry['user']}]" if entry.get("user") else ""
+                susp_bullets.append(f"Registry {entry.get('hive')}{who} {entry.get('kind', 'run')}: "
+                                    f"{entry.get('name')} → {entry.get('command')}{_why(entry)}")
         for entry in persistence.get("startup_folders", []):
             if entry.get("suspicious"):
-                susp_bullets.append(f"Autostart ({entry.get('scope')}) {entry.get('entry')}")
+                target = f" → {entry['target']}" if entry.get("target") else ""
+                susp_bullets.append(f"Autostart ({entry.get('user') or entry.get('scope')}) "
+                                    f"{entry.get('entry')}{target}{_why(entry)}")
         for t in persistence.get("scheduled_tasks", []):
             if t.get("suspicious"):
-                susp_bullets.append(f"Task {t.get('path')}{t.get('name')} → {t.get('execute')}")
+                susp_bullets.append(f"Task {t.get('path')}{t.get('name')} → {t.get('execute')}{_why(t)}")
         for s in persistence.get("services", []):
             if s.get("suspicious"):
-                susp_bullets.append(f"Dienst {s.get('name')} → {s.get('binpath')}")
+                susp_bullets.append(f"Dienst {s.get('name')} → {s.get('binpath')}{_why(s)}")
+        for d in persistence.get("drivers", []):
+            if d.get("suspicious"):
+                susp_bullets.append(f"Treiber {d.get('name')} → {d.get('image_path')}{_why(d)}")
+        p_errors = persistence.get("errors", [])
+        partial_errors = [e for e in p_errors if not e.get("total")]
+        for e in p_errors:
+            if e.get("total"):
+                susp_bullets.append(f"Fehlgeschlagen: {e.get('source')} – {e.get('error')}")
 
         sections.append(
             Section(
                 "Persistenz / Autostart",
                 SEV_WARN if susp_bullets else SEV_INFO,
                 kv=[
-                    ("Registry-Run", str(p_summary.get("registry_run_count", 0))),
+                    ("Registry-Autostart", str(p_summary.get("registry_run_count", 0))),
                     ("Autostart-Ordner", str(p_summary.get("startup_items_count", 0))),
                     ("Geplante Aufgaben", str(p_summary.get("scheduled_tasks_count", 0))),
                     ("Auto-Dienste", str(p_summary.get("autostart_services_count", 0))),
+                    ("Treiber", str(p_summary.get("drivers_count", 0))),
                     ("Verdächtig", str(p_summary.get("suspicious_count", 0))),
+                    ("Auffällig (niedrig)", str(p_summary.get("low_suspicion_count", 0))),
+                    ("Nicht lesbare Quellen", str(len(partial_errors))),
                 ],
                 bullets=susp_bullets[:_MAX_ROWS],
             )
@@ -190,7 +210,7 @@ def build_report(
     # --- Prozesse ---
     p_summary = proc.get("summary", {})
     susp_rows = [
-        [str(p.get("pid")), p.get("name") or "", p.get("exe") or ""]
+        [str(p.get("pid")), p.get("name") or "", p.get("exe") or "", p.get("suspicious_reason") or ""]
         for p in proc.get("suspicious", [])[:_MAX_ROWS]
     ]
     sections.append(
@@ -202,13 +222,20 @@ def build_report(
                 ("Verdächtig", str(susp_proc)),
                 ("Unbekannt", str(p_summary.get("unknown_count", 0))),
             ],
-            table=(["PID", "Name", "Pfad"], susp_rows) if susp_rows else None,
+            table=(["PID", "Name", "Pfad", "Grund"], susp_rows) if susp_rows else None,
         )
     )
 
     # --- IOC-Abgleich (optional) ---
     if ioc_result:
         counts = ioc_result.get("ioc_counts", {})
+        i_summary = ioc_result.get("summary", {})
+        skipped = (
+            f"Netzwerkpfad {i_summary.get('skipped_remote', 0)}, "
+            f"%VAR% {i_summary.get('skipped_unresolved', 0)}, "
+            f"relativ {i_summary.get('skipped_relative', 0)}, "
+            f"nicht gefunden {i_summary.get('skipped_not_found', 0)}"
+        )
         match_bullets = [
             f"[{m.get('type')}] {m.get('ioc')} – {m.get('where')}: {m.get('detail', {}).get('name') or m.get('detail', {}).get('process') or '?'}"
             for m in ioc_result.get("matches", [])[:_MAX_ROWS]
@@ -219,18 +246,28 @@ def build_report(
                 SEV_HIGH if ioc_hits else SEV_INFO,
                 kv=[
                     ("IOCs (sha256/md5/ip/filename)", f"{counts.get('sha256', 0)}/{counts.get('md5', 0)}/{counts.get('ip', 0)}/{counts.get('filename', 0)}"),
-                    ("Dateien gehasht", str(ioc_result.get("summary", {}).get("files_hashed", 0))),
+                    ("Dateien gehasht", str(i_summary.get("files_hashed", 0))),
+                    ("Nicht gehasht", skipped),
+                    ("Nicht erkannte IOC-Zeilen", str(len(ioc_result.get("unrecognized", [])))),
                     ("Treffer", str(ioc_hits)),
                 ],
-                bullets=match_bullets,
+                bullets=match_bullets + [
+                    f"Nicht erkannt, Zeile {u.get('line')}: {u.get('token')} – {u.get('reason')}"
+                    for u in ioc_result.get("unrecognized", [])[:10]
+                ],
             )
         )
 
     # --- Snapshot-Diff (optional) ---
     if diff_result and diff_result.get("valid"):
         d_summary = diff_result.get("summary", {})
-        diff_bullets: List[str] = []
+        diff_bullets: List[str] = [f"Warnung: {w}" for w in diff_result.get("warnings", [])]
         for cid, cat in diff_result.get("categories", {}).items():
+            if cat.get("unavailable"):
+                diff_bullets.append(f"{cat.get('label', cid)}: nicht vergleichbar ({cat.get('reason')})")
+                continue
+            if cat.get("incomplete"):
+                diff_bullets.append(f"{cat.get('label', cid)}: unvollständig verglichen")
             n_add = len(cat.get("added", []))
             n_rem = len(cat.get("removed", []))
             if n_add or n_rem:

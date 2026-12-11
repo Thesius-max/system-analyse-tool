@@ -27,11 +27,12 @@ from tests.test_collect import collect as collect_fake
 # --- Vertrag: Pflichtschlüssel je Abschnitt bzw. je Listeneintrag ----------
 
 TOP_LEVEL = {
-    "os", "cpu", "memory", "disk", "network", "network_connections",
+    "meta", "os", "cpu", "memory", "disk", "network", "network_connections",
     "persistence", "gpus", "processes", "collector_errors",
 }
 
 DICT_SECTIONS = {
+    "meta": {"schema", "tool_version", "created", "is_admin"},
     "os": {"hostname", "os", "os_release", "os_version", "architecture"},
     "cpu": {"name", "architecture", "bits", "physical_cores", "logical_cores",
             "current_freq_mhz", "max_freq_mhz", "per_cpu_usage_percent"},
@@ -39,19 +40,27 @@ DICT_SECTIONS = {
     "disk": {"mount_point", "total_bytes", "used_bytes", "free_bytes", "percent_used"},
     "network_connections": {"all", "listening", "established", "summary", "errors"},
     "persistence": {"supported", "registry_run", "startup_folders", "scheduled_tasks",
-                    "services", "summary", "errors"},
+                    "services", "drivers", "summary", "errors"},
     "processes": {"all", "suspicious", "unknown", "summary", "errors"},
 }
 
 SUMMARIES = {
     "network_connections": {"total", "listening_count", "established_count", "without_process"},
     "persistence": {"registry_run_count", "startup_items_count", "scheduled_tasks_count",
-                    "autostart_services_count", "suspicious_count"},
-    "processes": {"total_processes", "suspicious_count", "unknown_count", "errors"},
+                    "autostart_services_count", "drivers_count", "suspicious_count",
+                    "low_suspicion_count"},
+    "processes": {"total_processes", "suspicious_count", "unknown_count",
+                  "low_suspicion_count", "errors"},
 }
 
 CONNECTION_ITEM = {"pid", "process", "exe", "proto", "local_address", "local_port",
                    "remote_address", "remote_port", "status"}
+
+# Bewertung der gemeinsamen Heuristik (collectors/_heuristics.py)
+SUSPICION = {"suspicious", "suspicion_level", "suspicious_reason"}
+
+# Collector-interne Fehler: diff.py unterscheidet total/partiell darüber
+ERROR_ITEM = {"source", "error", "msg", "category", "total"}
 
 # (Abschnitt, Unterliste oder None für Top-Level-Liste) -> Pflichtschlüssel je Eintrag
 LIST_ITEMS = {
@@ -61,24 +70,38 @@ LIST_ITEMS = {
     ("network_connections", "all"): CONNECTION_ITEM,
     ("network_connections", "listening"): CONNECTION_ITEM,
     ("network_connections", "established"): CONNECTION_ITEM,
-    ("persistence", "registry_run"): {"hive", "key_path", "name", "command", "suspicious"},
-    ("persistence", "startup_folders"): {"scope", "folder", "entry", "path", "suspicious"},
+    ("network_connections", "errors"): ERROR_ITEM,
+    ("persistence", "registry_run"): {"hive", "key_path", "name", "command", "kind",
+                                      "user", "sid"} | SUSPICION,
+    ("persistence", "startup_folders"): {"scope", "user", "folder", "entry", "path",
+                                         "target", "arguments"} | SUSPICION,
     ("persistence", "scheduled_tasks"): {"name", "path", "state", "author", "execute",
-                                         "arguments", "is_microsoft", "suspicious"},
+                                         "arguments", "execute_resolved", "actions",
+                                         "is_microsoft"} | SUSPICION,
     ("persistence", "services"): {"name", "display_name", "start_type", "status",
-                                  "binpath", "username", "suspicious"},
-    ("processes", "all"): {"pid", "name", "exe", "username", "cmdline"},
-    ("processes", "suspicious"): {"pid", "name", "exe"},
+                                  "binpath", "username"} | SUSPICION,
+    ("persistence", "drivers"): {"name", "display_name", "image_path", "start", "type"} | SUSPICION,
+    ("persistence", "errors"): ERROR_ITEM,
+    ("processes", "all"): {"pid", "name", "exe", "username", "cmdline"} | SUSPICION,
+    ("processes", "suspicious"): {"pid", "name", "exe"} | SUSPICION,
     ("processes", "unknown"): {"pid", "name", "exe"},
 }
 
+TASK_ACTION_ITEM = {"type", "execute", "arguments", "execute_resolved", "class_id"}
+
 # --- Beispielausgaben der PowerShell-Aufrufe --------------------------------
+
+
+def _ps_exec(execute, arguments=None):
+    return {"Execute": execute, "Arguments": arguments, "ClassId": None, "Data": None}
+
 
 TASKS_JSON = json.dumps([
     {"Name": "Updater", "Path": "\\", "State": "Ready", "Author": "x",
-     "Execute": "C:\\Users\\x\\Downloads\\u.exe", "Arguments": "/q"},
-    {"Name": "Defrag", "Path": "\\Microsoft\\Windows\\", "State": "Ready",
-     "Author": None, "Execute": "%windir%\\system32\\defrag.exe", "Arguments": None},
+     "Actions": [_ps_exec("C:\\Users\\x\\Downloads\\u.exe", "/q")]},
+    {"Name": "Defrag", "Path": "\\Microsoft\\Windows\\", "State": "Ready", "Author": None,
+     "Actions": [_ps_exec("%windir%\\system32\\defrag.exe"),
+                 {"Execute": None, "Arguments": None, "ClassId": "{0000}", "Data": None}]},
 ])
 GPU_JSON = json.dumps({"Name": "Test GPU", "AdapterRAM": 1073741824,
                        "DriverVersion": "1.0", "PNPDeviceID": "PCI\\VEN_8086"})
@@ -90,12 +113,17 @@ def _completed(stdout):
 
 def _fake_powershell(cmd, *args, **kwargs):
     # persistence und gpu teilen sich dasselbe subprocess-Modul -> ein Patch,
-    # Antwort je nach PowerShell-Befehl
+    # Antwort je nach PowerShell-Befehl. Ein unbekannter Aufruf würde im
+    # Collector als Fehler geschluckt -> test_no_swallowed_test_errors.
     script = cmd[-1]
     if "Get-ScheduledTask" in script:
         return _completed(TASKS_JSON)
     if "Win32_VideoController" in script:
         return _completed(GPU_JSON)
+    if "WScript.Shell" in script:
+        paths = [p for p in kwargs["env"]["SYSINFO_LNK_FILES"].split("\n") if p]
+        return _completed(json.dumps([{"Path": p, "Target": "C:\\app.exe", "Arguments": None}
+                                      for p in paths]))
     raise AssertionError(f"unerwarteter Subprozess: {cmd}")
 
 
@@ -140,6 +168,12 @@ class ContractMixin:
                     missing = keys - set(item)
                     self.assertFalse(missing, f"{section}.{sub}: fehlende Schlüssel {missing}")
 
+    def test_task_actions(self):
+        for t in self.snapshot["persistence"]["scheduled_tasks"]:
+            for a in t["actions"]:
+                missing = TASK_ACTION_ITEM - set(a)
+                self.assertFalse(missing, f"Task-Aktion: fehlende Schlüssel {missing}")
+
     def test_json_serialisable(self):
         json.dumps(self.snapshot)
 
@@ -158,6 +192,17 @@ class RealCollectorContractTests(ContractMixin, unittest.TestCase):
             self.assertEqual([t["name"] for t in tasks], ["Updater", "Defrag"])
             self.assertTrue(tasks[0]["suspicious"])
             self.assertTrue(tasks[1]["is_microsoft"])
+            # %windir% aufgelöst (Phase 1.1), ComHandler erhalten (Phase 1.7)
+            self.assertTrue(tasks[1]["execute_resolved"].lower().endswith("\\system32\\defrag.exe"))
+            self.assertNotIn("%", tasks[1]["execute_resolved"])
+            self.assertEqual([a["type"] for a in tasks[1]["actions"]], ["exec", "com"])
+
+    def test_no_swallowed_test_errors(self):
+        # Ein nicht gemockter Subprozess (AssertionError in _fake_powershell)
+        # würde im Collector als Fehler geschluckt und den Test entwerten
+        for section in ("persistence", "network_connections", "processes"):
+            for e in self.snapshot[section].get("errors", []):
+                self.assertNotEqual(e.get("error"), "AssertionError", e)
 
 
 class FakeSnapshotContractTests(ContractMixin, unittest.TestCase):
