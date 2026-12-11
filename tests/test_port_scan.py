@@ -161,7 +161,7 @@ class ScanPortsTests(unittest.TestCase):
 
     def test_resolution_failure(self):
         err = socket.gaierror(11001, "getaddrinfo failed")
-        with mock.patch("port_scan.socket.gethostbyname", side_effect=err):
+        with mock.patch("port_scan.socket.getaddrinfo", side_effect=err):
             result = scan_ports("gibt-es-nicht.invalid", "80")
         self.assertIsNone(result["resolved_ip"])
         self.assertEqual(result["open_ports"], [])

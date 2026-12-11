@@ -467,10 +467,37 @@ def print_port_scan(scan_result: Dict[str, Any]) -> None:
     """Gibt das Ergebnis-Dict von scan_ports() formatiert aus."""
     print("=" * 60)
     print(f"PORTSCAN-ERGEBNIS FÜR {scan_result['host']}")
-    if scan_result["resolved_ip"]:
+    if scan_result.get("resolved_ip"):
         print(f"(aufgelöste IP: {scan_result['resolved_ip']})")
     print("=" * 60)
-    print(f"Gescannt wurden {len(scan_result['ports_requested'])} Ports.")
+
+    print("[i] Nur Ziele scannen, für die eine Erlaubnis vorliegt (eigenes Netz/Gerät).")
+    invalid = scan_result.get("invalid_parts") or []
+    if invalid:
+        print(f"[!] Ungültige Port-Angaben ignoriert: {', '.join(invalid)}")
+
+    # Abbruch vor dem Scan (keine Ports, Auflösung, öffentliches Ziel):
+    # dann nicht "Keine offenen Ports" behaupten
+    counts = scan_result.get("counts") or {}
+    if counts:
+        scanned = sum(counts.get(k, 0) for k in ("open", "closed", "filtered", "error"))
+    else:  # Ergebnis ohne Zustandszählung (ältere JSON-Exporte)
+        scanned = 0 if scan_result.get("errors") and not scan_result.get("open_ports") \
+            else len(scan_result.get("ports_requested", []))
+    if scan_result.get("refused") or (scanned == 0 and scan_result.get("errors")):
+        for e in scan_result.get("errors", []):
+            print(f"[!] {e['error']}")
+        print("Kein Scan durchgeführt.")
+        return
+
+    if scan_result.get("aborted"):
+        print(f"[!] Abgebrochen (Strg+C) – Teilergebnis, {counts.get('not_scanned', 0)} Ports nicht gescannt.")
+    print(f"Gescannt wurden {scanned} von {len(scan_result['ports_requested'])} Ports"
+          + (f" (Timeout {scan_result['timeout']} s, {scan_result['workers']} parallel)."
+             if scan_result.get("timeout") else "."))
+    if counts:
+        print(f"  offen: {counts.get('open', 0)}   geschlossen: {counts.get('closed', 0)}   "
+              f"gefiltert/keine Antwort: {counts.get('filtered', 0)}   Fehler: {counts.get('error', 0)}")
     print(f"Offene Ports: {len(scan_result['open_ports'])}\n")
 
     if scan_result["open_ports"]:
@@ -482,6 +509,91 @@ def print_port_scan(scan_result: Dict[str, Any]) -> None:
         print("Keine offenen Ports gefunden.")
 
     if scan_result["errors"]:
-        print("\nHinweise/Fehler bei einigen Ports:")
+        print("\nFehler bei einigen Ports:")
         for e in scan_result["errors"][:10]:
             print(f"  Port {e['port']}: {e['error']}")
+        if len(scan_result["errors"]) > 10:
+            print(f"  … und {len(scan_result['errors']) - 10} weitere")
+
+
+def print_discovery(result: Dict[str, Any]) -> None:
+    """Gibt das Ergebnis von host_discovery.discover_hosts() aus."""
+    print("=" * 60)
+    print("GERÄTE-ERKENNUNG (Ping-Sweep + ARP)")
+    print("=" * 60)
+    if result.get("network"):
+        iface = f" über {result['interface']}" if result.get("interface") else ""
+        own = f" (eigene IP {result['local_ip']})" if result.get("local_ip") else ""
+        print(f"Netz: {result['network']}{iface}{own}")
+    for e in result.get("errors", []):
+        print(f"[!] {e}")
+    if result.get("refused") or not result.get("hosts_scanned"):
+        print("Kein Sweep durchgeführt.")
+        return
+    if result.get("aborted"):
+        print("[!] Abgebrochen (Strg+C) – Teilergebnis, ARP-Ergänzung entfällt.")
+
+    s = result["summary"]
+    print(f"Adressen geprüft: {result['hosts_scanned']}   aktiv: {s['alive']} "
+          f"(Ping: {s['icmp']}, nur ARP: {s['arp_only']})\n")
+    if not result["hosts"]:
+        print("Keine aktiven Geräte gefunden.")
+        return
+    print(f"  {'IP':<16} {'Quelle':<7} {'TTL':>4}  MAC")
+    for h in result["hosts"]:
+        ttl = h["ttl"] if h["ttl"] is not None else "-"
+        mark = "  (dieser Rechner)" if h.get("is_self") else ""
+        print(f"  {h['ip']:<16} {h['alive_via']:<7} {ttl:>4}  {h['mac'] or '-'}{mark}")
+    if s["arp_only"]:
+        print("\n  Hinweis: 'arp' = antwortet nicht auf Ping (z. B. Windows-Firewall), "
+              "ist aber im Netz aktiv.")
+
+
+def _fmt_bytes(n: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n} B"
+
+
+def _fmt_endpoint(ip: str, port: Any) -> str:
+    if port is None:
+        return ip
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+
+
+def print_capture(result: Dict[str, Any], top: int = 25) -> None:
+    """Gibt das Ergebnis von traffic_capture.capture_traffic() aus."""
+    print("=" * 60)
+    print("NETZWERK-MITSCHNITT (nur Header)")
+    print("=" * 60)
+    if result.get("interface_ip"):
+        print(f"Schnittstelle: {result['interface_ip']}")
+    for e in result.get("errors", []):
+        print(f"[!] {e}")
+    if result.get("errors") and not result.get("flows"):
+        print("Kein Mitschnitt durchgeführt.")
+        return
+    if result.get("aborted"):
+        print("[!] Abgebrochen (Strg+C) – Teilergebnis.")
+    s = result["summary"]
+    print(f"Dauer: {result['duration_actual']} s   Pakete: {s['packets']}   "
+          f"Daten: {_fmt_bytes(s['bytes'])}   Flows: {s['flows']}")
+    if s["dropped_flows"]:
+        print(f"[!] Flow-Limit erreicht – {s['dropped_flows']} Pakete neuer Flows nicht erfasst.")
+    if s["unparsed_packets"]:
+        print(f"    Nicht auswertbare Pakete: {s['unparsed_packets']}")
+    print(f"[i] {result['scope_note']}")
+
+    if s["protocols"]:
+        print("\nProtokolle (Pakete): " + ", ".join(f"{k} {v}" for k, v in s["protocols"].items()))
+    if s["top_peers"]:
+        print("\nTop-Gegenstellen (Bytes):")
+        for p in s["top_peers"]:
+            print(f"  {p['ip']:<40} {_fmt_bytes(p['bytes']):>10}")
+    if result["flows"]:
+        print(f"\nGrößte Flows (Top {min(top, len(result['flows']))} von {len(result['flows'])}):")
+        for f in result["flows"][:top]:
+            print(f"  {f['proto']:<5} {_fmt_endpoint(f['src'], f['sport']):<24} -> "
+                  f"{_fmt_endpoint(f['dst'], f['dport']):<24} {f['packets']:>6} Pak. {_fmt_bytes(f['bytes']):>10}")

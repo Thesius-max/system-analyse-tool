@@ -153,7 +153,7 @@ class PortScanOutputTests(unittest.TestCase):
             "host": "h", "resolved_ip": "127.0.0.1", "ports_requested": [22, 80],
             "open_ports": [{"port": 80, "service": None}], "errors": [],
         })
-        self.assertIn("Gescannt wurden 2 Ports.", out)
+        self.assertIn("Gescannt wurden 2 von 2 Ports", out)
         self.assertIn("80  (unbekannt)", out)
 
     def test_resolution_failure_does_not_crash(self):

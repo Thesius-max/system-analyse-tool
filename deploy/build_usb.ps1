@@ -95,7 +95,8 @@ if ($LASTEXITCODE -ne 0) { throw "pip install --target ist fehlgeschlagen." }
 # 5) Tool-Quellcode kopieren (transparent, lesbar)
 Write-Host "[5/6] Kopiere Tool-Quellcode nach app\"
 $files = @(
-    "systeminfo.py", "port_scan.py", "diff.py", "ioc.py",
+    "systeminfo.py", "port_scan.py", "host_discovery.py", "traffic_capture.py",
+    "diff.py", "ioc.py",
     "report.py", "report_export.py", "iocs.example.txt"
 )
 foreach ($f in $files) { Copy-Item (Join-Path $repoRoot $f) $appDir -Force }

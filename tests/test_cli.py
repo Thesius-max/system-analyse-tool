@@ -163,14 +163,14 @@ class ModeTests(unittest.TestCase):
             with open(js, encoding="utf-8") as f:
                 self.assertEqual(json.load(f)["open_ports"], [{"port": 80, "service": "http"}])
         coll.assert_not_called()
-        scan.assert_called_once_with("127.0.0.1", port_spec="22,80")
+        scan.assert_called_once_with("127.0.0.1", port_spec="22,80", timeout=0.5, max_workers=100, allow_public=False)
         self.assertIn("PORTSCAN-ERGEBNIS", out)
         self.assertNotIn("SYSTEM-INFORMATIONEN", out)
 
     def test_portscan_default_ports(self):
         with mock.patch("systeminfo.scan_ports", return_value=SCAN_RESULT) as scan:
             run_main("--scan-ports", "localhost")
-        scan.assert_called_once_with("localhost", port_spec="1-1024")
+        scan.assert_called_once_with("localhost", port_spec="1-1024", timeout=0.5, max_workers=100, allow_public=False)
 
     def test_diff_mode_reports_new_process_and_saves_new_baseline(self):
         baseline = collect()
@@ -223,3 +223,45 @@ class ModeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetworkModeTests(unittest.TestCase):
+    """Phase 4: Discovery/Mitschnitt als eigene, exklusive Modi."""
+
+    DISC = {"network": "192.168.1.0/24", "interface": "WLAN", "local_ip": "192.168.1.20",
+            "hosts_scanned": 254, "hosts": [{"ip": "192.168.1.1", "alive_via": "icmp", "ttl": 64,
+                                             "mac": "aa-bb-cc-dd-ee-01", "is_self": False}],
+            "summary": {"alive": 1, "icmp": 1, "arp_only": 0}, "aborted": False, "refused": False,
+            "errors": []}
+
+    def test_modes_are_mutually_exclusive(self):
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err), self.assertRaises(SystemExit):
+            run_main("--scan-ports", "127.0.0.1", "--diff", "base.json")
+        self.assertIn("not allowed with", err.getvalue())
+
+    def test_discover_auto_and_cidr(self):
+        with mock.patch("systeminfo.discover_hosts", return_value=self.DISC) as disc:
+            out, coll = run_main("--discover")
+        disc.assert_called_once_with(None)
+        coll.assert_not_called()
+        self.assertIn("192.168.1.1", out)
+        with mock.patch("systeminfo.discover_hosts", return_value=self.DISC) as disc:
+            run_main("--discover", "192.168.1.0/24")
+        disc.assert_called_once_with("192.168.1.0/24")
+
+    def test_capture_with_json_and_ignored_report(self):
+        from traffic_capture import _result
+        res = _result(interface_ip="192.168.1.20", duration_requested=5.0,
+                      errors=["Administratorrechte nötig (Raw-Socket) – Konsole als Administrator starten."])
+        with tempfile.TemporaryDirectory() as d:
+            js = os.path.join(d, "cap.json")
+            with mock.patch("systeminfo.capture_traffic", return_value=res) as cap:
+                out, coll = run_main("--capture", "5", "--interface", "192.168.1.20",
+                                     "--json", js, "--report", os.path.join(d, "r.md"))
+            self.assertTrue(os.path.exists(js))
+            self.assertFalse(os.path.exists(os.path.join(d, "r.md")))
+        cap.assert_called_once_with(5.0, interface_ip="192.168.1.20")
+        coll.assert_not_called()
+        self.assertIn("--report gilt nur", out)
+        self.assertIn("Administratorrechte", out)
