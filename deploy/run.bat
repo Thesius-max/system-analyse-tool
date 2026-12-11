@@ -1,5 +1,5 @@
 @echo off
-setlocal enabledelayedexpansion
+setlocal
 REM ============================================================
 REM  IR-Tool Field-Launcher (Embedded Python, offline)
 REM  - fordert Administratorrechte an (volle Sichtbarkeit)
@@ -42,17 +42,26 @@ echo [+] Ausgabe : %OUTDIR%
 echo [+] Analyse laeuft ...
 echo.
 
+set "IOCARG="
 if exist "%ROOT%iocs.txt" (
     echo [i] IOC-Liste gefunden: iocs.txt
-    "%PY%" -s -B "%APP%" --ioc "%ROOT%iocs.txt" --report "%HTML%" --json "%JSON%"
-) else (
-    "%PY%" -s -B "%APP%" --report "%HTML%" --json "%JSON%"
+    set "IOCARG=--ioc "%ROOT%iocs.txt""
 )
 
+"%PY%" -s -B "%APP%" %IOCARG% --report "%HTML%" --json "%JSON%"
+set "RC=%errorlevel%"
+
 echo.
-echo [+] Fertig.
+REM Exit-Codes von systeminfo.py: 0 = ohne Befund, 1 = Befunde, 2 = Fehler
+if "%RC%"=="0" (
+    echo [+] Fertig - keine Befunde.
+) else if "%RC%"=="1" (
+    echo [!] Fertig - BEFUNDE gefunden ^(IOC-Treffer/verdaechtige Eintraege^). Report pruefen!
+) else (
+    echo [!] FEHLER oder unvollstaendiger Lauf ^(Exit-Code %RC%^). Ausgabe oben pruefen!
+)
 echo     Report: %HTML%
 echo     JSON  : %JSON%
 echo.
 pause
-endlocal
+endlocal & exit /b %RC%

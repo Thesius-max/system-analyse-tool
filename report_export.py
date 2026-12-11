@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from report import format_diff_entry
+
 SEV_INFO = "info"
 SEV_WARN = "warn"
 SEV_HIGH = "high"
@@ -27,6 +29,7 @@ _SEV_RANK = {SEV_INFO: 0, SEV_WARN: 1, SEV_HIGH: 2}
 _SEV_LABEL = {SEV_INFO: "INFO", SEV_WARN: "WARN", SEV_HIGH: "HOCH"}
 
 _MAX_ROWS = 50  # Zeilen-/Listen-Obergrenze pro Abschnitt
+_DIFF_ITEMS = 50  # je Kategorie und Richtung
 
 
 @dataclass
@@ -87,6 +90,12 @@ def build_report(
     collector_errors = snapshot.get("collector_errors") or []
     if collector_errors and _SEV_RANK[overall] < _SEV_RANK[SEV_WARN]:
         overall = SEV_WARN
+    # Veränderungen gegenüber der Baseline -> mindestens WARN
+    if diff_result and diff_result.get("valid"):
+        d_sum = diff_result.get("summary", {})
+        if (d_sum.get("total_added", 0) or d_sum.get("total_removed", 0)) \
+                and _SEV_RANK[overall] < _SEV_RANK[SEV_WARN]:
+            overall = SEV_WARN
 
     sections: List[Section] = []
 
@@ -102,7 +111,9 @@ def build_report(
                 ("Lauschende Sockets", str(nc.get("summary", {}).get("listening_count", 0))),
                 ("Unbekannte Prozesse", str(proc.get("summary", {}).get("unknown_count", 0))),
                 ("Collector-Fehler", str(len(collector_errors))),
-            ],
+            ] + ([("Diff-Änderungen", str(diff_result["summary"].get("total_added", 0)
+                                           + diff_result["summary"].get("total_removed", 0)))]
+                 if diff_result and diff_result.get("valid") else []),
         )
     )
 
@@ -272,6 +283,13 @@ def build_report(
             n_rem = len(cat.get("removed", []))
             if n_add or n_rem:
                 diff_bullets.append(f"{cat.get('label', cid)}: +{n_add} / -{n_rem}")
+            # konkrete Einträge – ein Diff-Report ohne sie ist nicht prüfbar
+            for sign, key in (("+", "added"), ("−", "removed")):
+                items = cat.get(key, [])
+                for item in items[:_DIFF_ITEMS]:
+                    diff_bullets.append(f"{sign} {cat.get('label', cid)}: {format_diff_entry(cid, item)}")
+                if len(items) > _DIFF_ITEMS:
+                    diff_bullets.append(f"{sign} {cat.get('label', cid)}: … und {len(items) - _DIFF_ITEMS} weitere")
         total_changes = d_summary.get("total_added", 0) + d_summary.get("total_removed", 0)
         sections.append(
             Section(
@@ -281,7 +299,7 @@ def build_report(
                     ("Neu", str(d_summary.get("total_added", 0))),
                     ("Verschwunden", str(d_summary.get("total_removed", 0))),
                 ],
-                bullets=diff_bullets[:_MAX_ROWS],
+                bullets=diff_bullets,
             )
         )
 

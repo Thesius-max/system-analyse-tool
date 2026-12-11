@@ -26,6 +26,12 @@ README-USB.md      diese Datei
 4. Ergebnisse liegen danach unter `out\<HOSTNAME>_<Zeitstempel>\`:
    - `report_<HOSTNAME>.html` – lesbarer Report mit Severity-Hervorhebung
    - `<HOSTNAME>.json` – vollständiger Rohdaten-Snapshot (auch als Baseline nutzbar)
+5. Die letzte Zeile von `run.bat` fasst das Ergebnis zusammen:
+   - `Fertig - keine Befunde.` (Exit-Code 0)
+   - `Fertig - BEFUNDE gefunden …` (Exit-Code 1): IOC-Treffer oder als
+     verdächtig markierte Einträge – Report prüfen
+   - `FEHLER oder unvollstaendiger Lauf …` (Exit-Code 2): z. B. Ausgabe nicht
+     schreibbar, `iocs.txt` unlesbar oder ein Datensammler ausgefallen
 
 Alle Ausgaben werden **auf den Stick** geschrieben – auf die Zielplatte wird
 nichts geschrieben.
@@ -42,8 +48,12 @@ Den JSON-Snapshot eines früheren Laufs als Baseline mitnehmen und manuell
 vergleichen:
 
 ```
-python\python.exe app\systeminfo.py --diff pfad\zur\baseline.json
+python\python.exe app\systeminfo.py --diff pfad\zur\baseline.json --report out\diff.html
 ```
+
+Der Diff-Report listet die konkreten neuen/verschwundenen Einträge. Eine
+neue Baseline mit `--json` muss einen anderen Dateinamen haben als die alte
+(sonst bricht das Tool ab, statt die Baseline zu überschreiben).
 
 ## Wichtige Hinweise für den Einsatz
 

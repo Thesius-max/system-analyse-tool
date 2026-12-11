@@ -31,8 +31,24 @@ def run_main(*argv: str, snapshot=None) -> tuple[str, mock.Mock]:
     with mock.patch.object(sys, "argv", ["systeminfo.py", *argv]), \
          mock.patch("systeminfo.collect_system_info", return_value=snap) as coll, \
          redirect_stdout(out):
-        systeminfo.main()
+        LAST["code"] = systeminfo.main()
     return out.getvalue(), coll
+
+
+LAST = {"code": None}  # Exit-Code des letzten run_main()-Aufrufs
+
+
+def run_error(*argv: str) -> str:
+    """Erwartet einen argparse-Abbruch (Exit 2); gibt stderr zurück."""
+    err = io.StringIO()
+    with mock.patch.object(sys, "argv", ["systeminfo.py", *argv]), \
+         mock.patch("systeminfo.collect_system_info") as coll, \
+         mock.patch("sys.stderr", err), redirect_stdout(io.StringIO()):
+        with unittest.TestCase().assertRaises(SystemExit) as cm:
+            systeminfo.main()
+    coll.assert_not_called()
+    assert cm.exception.code == 2, cm.exception.code
+    return err.getvalue()
 
 
 class AtomicWriteTests(unittest.TestCase):
@@ -250,18 +266,161 @@ class NetworkModeTests(unittest.TestCase):
             run_main("--discover", "192.168.1.0/24")
         disc.assert_called_once_with("192.168.1.0/24")
 
-    def test_capture_with_json_and_ignored_report(self):
+    def test_capture_with_json(self):
         from traffic_capture import _result
         res = _result(interface_ip="192.168.1.20", duration_requested=5.0,
                       errors=["Administratorrechte nötig (Raw-Socket) – Konsole als Administrator starten."])
         with tempfile.TemporaryDirectory() as d:
             js = os.path.join(d, "cap.json")
             with mock.patch("systeminfo.capture_traffic", return_value=res) as cap:
-                out, coll = run_main("--capture", "5", "--interface", "192.168.1.20",
-                                     "--json", js, "--report", os.path.join(d, "r.md"))
+                out, coll = run_main("--capture", "5", "--interface", "192.168.1.20", "--json", js)
             self.assertTrue(os.path.exists(js))
-            self.assertFalse(os.path.exists(os.path.join(d, "r.md")))
         cap.assert_called_once_with(5.0, interface_ip="192.168.1.20")
         coll.assert_not_called()
-        self.assertIn("--report gilt nur", out)
         self.assertIn("Administratorrechte", out)
+        self.assertEqual(LAST["code"], 2)
+
+
+class ArgumentContractTests(unittest.TestCase):
+    """Phase 2.1/2.3: Unverträgliches wird abgelehnt statt still ignoriert."""
+
+    def test_mode_options_without_mode(self):
+        self.assertIn("--ports gilt nur", run_error("--ports", "22"))
+        self.assertIn("--timeout gilt nur", run_error("--timeout", "1"))
+        self.assertIn("--workers gilt nur", run_error("--workers", "5"))
+        self.assertIn("--allow-public gilt nur", run_error("--allow-public"))
+        self.assertIn("--interface gilt nur", run_error("--diff", "b.json", "--interface", "1.2.3.4"))
+
+    def test_ioc_and_report_restricted_to_their_modes(self):
+        self.assertIn("--ioc gilt nur", run_error("--diff", "b.json", "--ioc", "i.txt"))
+        self.assertIn("--ioc gilt nur", run_error("--scan-ports", "127.0.0.1", "--ioc", "i.txt"))
+        self.assertIn("--report gilt nur", run_error("--discover", "--report", "r.md"))
+
+    def test_json_must_not_overwrite_baseline(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = os.path.join(d, "base.json")
+            with open(base, "w", encoding="utf-8") as f:
+                json.dump(collect(), f)
+            alias = os.path.join(d, ".", "base.json")
+            self.assertIn("Baseline überschreiben", run_error("--diff", base, "--json", alias))
+            with open(base, encoding="utf-8") as f:
+                self.assertTrue(json.load(f))  # unverändert lesbar
+            self.assertIn("Baseline überschreiben", run_error("--diff", base, "--report", base))
+
+    def test_explicit_scan_options_are_passed(self):
+        res = {"host": "h", "resolved_ip": "127.0.0.1", "ports_requested": [22], "invalid_parts": [],
+               "open_ports": [], "counts": {"open": 0, "closed": 1, "filtered": 0, "error": 0, "not_scanned": 0},
+               "errors": [], "aborted": False, "refused": False, "timeout": 2.0, "workers": 7}
+        with mock.patch("systeminfo.scan_ports", return_value=res) as scan:
+            run_main("--scan-ports", "h", "--ports", "22", "--timeout", "2", "--workers", "7", "--allow-public")
+        scan.assert_called_once_with("h", port_spec="22", timeout=2.0, max_workers=7, allow_public=True)
+        self.assertEqual(LAST["code"], 0)
+
+
+class ExitCodeTests(unittest.TestCase):
+    """Phase 2.2: 0 = ok, 1 = Befunde, 2 = Eingabe-/Schreibfehler (Vorrang)."""
+
+    def test_clean_run_is_0(self):
+        out, _ = run_main()
+        self.assertEqual(LAST["code"], 0)
+        self.assertIn("Exit-Code 0", out)
+
+    def test_suspicious_entry_is_1(self):
+        snap = collect()
+        snap["processes"]["summary"]["suspicious_count"] = 1
+        run_main(snapshot=snap)
+        self.assertEqual(LAST["code"], 1)
+
+    def test_ioc_hit_is_1(self):
+        snap = collect()
+        name = snap["processes"]["all"][0]["name"]
+        with tempfile.TemporaryDirectory() as d:
+            iocs = os.path.join(d, "iocs.txt")
+            with open(iocs, "w", encoding="utf-8") as f:
+                f.write(name + "\n")
+            out, _ = run_main("--ioc", iocs, snapshot=snap)
+        self.assertEqual(LAST["code"], 1)
+        self.assertIn("IOC-Treffer", out.splitlines()[-1])
+
+    def test_unreadable_ioc_is_2_but_run_completes(self):
+        out, coll = run_main("--ioc", os.path.join(tempfile.gettempdir(), "gibt-es-nicht-xyz.txt"))
+        coll.assert_called_once()
+        self.assertEqual(LAST["code"], 2)
+
+    def test_write_error_wins_over_findings(self):
+        snap = collect()
+        snap["processes"]["summary"]["suspicious_count"] = 1
+        run_main("--json", os.path.join(tempfile.gettempdir(), "kein-ordner-xyz", "a.json"), snapshot=snap)
+        self.assertEqual(LAST["code"], 2)
+
+    def test_collector_error_is_2(self):
+        snap = collect()
+        snap["collector_errors"] = [{"collector": "gpu", "error": "RuntimeError", "msg": "x"}]
+        run_main(snapshot=snap)
+        self.assertEqual(LAST["code"], 2)
+
+    def test_diff_changes_are_1_and_none_are_0(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = os.path.join(d, "base.json")
+            snap = collect()
+            with open(base, "w", encoding="utf-8") as f:
+                json.dump(snap, f)
+            run_main("--diff", base, snapshot=collect())
+            self.assertEqual(LAST["code"], 0)
+            changed = collect()
+            changed["processes"]["all"].append({"pid": 999, "name": "neu.exe", "exe": "C:/neu.exe",
+                                                "username": None, "suspicious": False, "unknown": False,
+                                                "suspicion_level": None, "suspicious_reason": None})
+            run_main("--diff", base, snapshot=changed)
+            self.assertEqual(LAST["code"], 1)
+
+    def test_bad_baseline_is_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            bad = os.path.join(d, "b.json")
+            with open(bad, "w", encoding="utf-8") as f:
+                f.write("{kaputt")
+            _, coll = run_main("--diff", bad)
+        coll.assert_not_called()
+        self.assertEqual(LAST["code"], 2)
+
+    def test_refused_scan_is_2(self):
+        with mock.patch("port_scan.socket.getaddrinfo",
+                        return_value=[(2, 1, 6, "", ("8.8.8.8", 0))]):
+            run_main("--scan-ports", "8.8.8.8", "--ports", "53")
+        self.assertEqual(LAST["code"], 2)
+
+
+class DiffReportTests(unittest.TestCase):
+    """Phase 2.1: --report im Diff-Modus listet konkrete Einträge."""
+
+    def test_diff_report_lists_new_entries(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = os.path.join(d, "base.json")
+            with open(base, "w", encoding="utf-8") as f:
+                json.dump(collect(), f)
+            changed = collect()
+            changed["processes"]["all"].append({"pid": 999, "name": "beacon.exe", "exe": "C:/x/beacon.exe",
+                                                "username": None, "suspicious": False, "unknown": False,
+                                                "suspicion_level": None, "suspicious_reason": None})
+            rep = os.path.join(d, "diff.md")
+            run_main("--diff", base, "--report", rep, snapshot=changed)
+            with open(rep, encoding="utf-8") as f:
+                text = f.read()
+        self.assertIn("Snapshot-Diff", text)
+        self.assertIn("beacon.exe (C:/x/beacon.exe)", text)
+        self.assertIn("**Schweregrad:** WARN", text)
+        self.assertIn("**Diff-Änderungen:** 1", text)
+        self.assertEqual(LAST["code"], 1)
+
+
+
+class LayeringTests(unittest.TestCase):
+    """Phase 2.4: Der Orchestrator druckt nie selbst (Ausgabe nur in report.py)."""
+
+    def test_no_print_in_systeminfo(self):
+        import ast
+        with open(systeminfo.__file__, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        calls = [n.lineno for n in ast.walk(tree)
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print"]
+        self.assertEqual(calls, [])

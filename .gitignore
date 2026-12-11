@@ -5,11 +5,15 @@ venv/
 *.json.bak
 report*.json
 
-# Ausgabedateien (enthalten Hostnamen, Cmdlines, Pfade)
-baseline*.json
+# Ausgabedateien (enthalten Hostnamen, Cmdlines, Pfade, IPs/MACs).
+# Im Projektwurzelordner wird jede JSON/HTML-Ausgabe ignoriert, egal wie benannt.
+/*.json
+/*.html
+/*.htm
 report*.md
-report*.html
-iocs.txt
+/*_report.md
+/iocs*.txt
+!/iocs.example.txt
 out/
 
 # USB-/Embedded-Build-Artefakte

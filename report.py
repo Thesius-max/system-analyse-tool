@@ -597,3 +597,41 @@ def print_capture(result: Dict[str, Any], top: int = 25) -> None:
         for f in result["flows"][:top]:
             print(f"  {f['proto']:<5} {_fmt_endpoint(f['src'], f['sport']):<24} -> "
                   f"{_fmt_endpoint(f['dst'], f['dport']):<24} {f['packets']:>6} Pak. {_fmt_bytes(f['bytes']):>10}")
+
+def format_diff_entry(category_id: str, item: Dict[str, Any]) -> str:
+    """Einzeilige Darstellung eines Diff-Eintrags (auch für den Datei-Report)."""
+    fmt = _DIFF_FORMATTERS.get(category_id)
+    return fmt(item) if fmt else str(item)
+
+
+# --- Status-/Fehlermeldungen des Orchestrators --------------------------------
+# systeminfo.py druckt nie selbst (Konvention: Ausgabe nur in report.py).
+
+def print_status(text: str) -> None:
+    """Fortschritts-/Startmeldung eines Modus."""
+    print(f"[+] {text}\n")
+
+
+def print_warning(text: str) -> None:
+    print(f"[!] {text}\n")
+
+
+def print_saved(kind: str, path: str) -> None:
+    print(f"\n[+] {kind} gespeichert in: {path}")
+
+
+def print_save_error(kind: str, path: str, error: Exception) -> None:
+    print(f"\n[!] {kind} konnte nicht gespeichert werden ({path}): {error}")
+
+
+_EXIT_TEXT = {
+    0: "keine Befunde",
+    1: "Befunde (IOC-Treffer, Veränderungen oder verdächtige Einträge) – bitte prüfen",
+    2: "Fehler bei Eingabe oder Ausgabe – Ergebnis unvollständig",
+}
+
+
+def print_exit_summary(code: int, reasons: List[str]) -> None:
+    """Abschlusszeile mit Exit-Code und Gründen (für Menschen und run.bat-Logs)."""
+    detail = f" ({'; '.join(reasons)})" if reasons else ""
+    print(f"\n[=] Exit-Code {code}: {_EXIT_TEXT.get(code, '?')}{detail}")

@@ -96,14 +96,30 @@ class SectionPresenceTests(unittest.TestCase):
             "valid": True,
             "summary": {"total_added": 2, "total_removed": 1},
             "categories": {
-                "processes": {"label": "Prozesse (nach exe)", "added": [{}, {}], "removed": [{}]},
+                "processes": {"label": "Prozesse (nach exe)",
+                              "added": [{"name": "a.exe", "exe": "C:/a.exe"}, {"name": "b.exe", "exe": "C:/b.exe"}],
+                              "removed": [{"name": "c.exe", "exe": "C:/c.exe"}]},
                 "services": {"label": "Auto-Start-Dienste", "added": [], "removed": []},
             },
         }
         sec = section(build_report(make_snapshot(), diff_result=valid), "Snapshot-Diff")
         self.assertEqual(sec.severity, SEV_WARN)
         self.assertEqual(dict(sec.kv), {"Neu": "2", "Verschwunden": "1"})
-        self.assertEqual(sec.bullets, ["Prozesse (nach exe): +2 / -1"])
+        # Phase 2.1: konkrete Einträge statt nur Zahlen
+        self.assertEqual(sec.bullets, [
+            "Prozesse (nach exe): +2 / -1",
+            "+ Prozesse (nach exe): a.exe (C:/a.exe)",
+            "+ Prozesse (nach exe): b.exe (C:/b.exe)",
+            "− Prozesse (nach exe): c.exe (C:/c.exe)",
+        ])
+
+    def test_diff_entries_are_capped_per_category(self):
+        many = [{"name": f"p{i}.exe", "exe": f"C:/p{i}.exe"} for i in range(60)]
+        valid = {"valid": True, "summary": {"total_added": 60, "total_removed": 0},
+                 "categories": {"processes": {"label": "P", "added": many, "removed": []}}}
+        sec = section(build_report(make_snapshot(), diff_result=valid), "Snapshot-Diff")
+        self.assertEqual(sum(1 for b in sec.bullets if b.startswith("+ P: p")), 50)
+        self.assertIn("+ P: … und 10 weitere", sec.bullets)
 
     def test_diff_section_without_changes_is_info(self):
         valid = {"valid": True, "summary": {"total_added": 0, "total_removed": 0}, "categories": {}}
